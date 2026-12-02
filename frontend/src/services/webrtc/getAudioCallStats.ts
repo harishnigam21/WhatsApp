@@ -16,9 +16,9 @@ export async function getAudioCallStats(peer: RTCPeerConnection) {
   const outbound: AudioRtpStats[] = [];
   let fallbackTransportId: string | undefined;
 
-  report.forEach((entry) => {
+  report.forEach((entry, id) => {
     if (entry.type === "transport" && entry.selectedCandidatePairId) {
-      fallbackTransportId ??= entry.id;
+      fallbackTransportId ??= id;
     }
     if ((entry.kind ?? entry.mediaType) !== "audio") return;
     if (entry.type === "inbound-rtp") audio.push(entry);
@@ -27,7 +27,8 @@ export async function getAudioCallStats(peer: RTCPeerConnection) {
 
   const transportId = audio[0]?.transportId ?? outbound[0]?.transportId ?? fallbackTransportId;
   const transport = transportId ? report.get(transportId) : undefined;
-  const pair = transport?.selectedCandidatePairId ? report.get(transport.selectedCandidatePairId) : undefined;
+  const pairId = transport?.selectedCandidatePairId as string | undefined;
+  const pair = pairId ? report.get(pairId) : undefined;
   const local = pair?.localCandidateId ? report.get(pair.localCandidateId) : undefined;
   const remote = pair?.remoteCandidateId ? report.get(pair.remoteCandidateId) : undefined;
   const total = (entries: AudioRtpStats[], field: keyof AudioRtpStats) => {
@@ -41,10 +42,16 @@ export async function getAudioCallStats(peer: RTCPeerConnection) {
   );
 
   return {
+    iceConnectionState: peer.iceConnectionState,
+    connectionState: peer.connectionState,
+    pairId: pair ? pairId : undefined,
     localType: local?.candidateType as string | undefined,
     remoteType: remote?.candidateType as string | undefined,
     protocol: (local?.protocol ?? remote?.protocol) as string | undefined,
+    relayProtocol: (local?.relayProtocol ?? remote?.relayProtocol) as string | undefined,
     roundTripMs: typeof pair?.currentRoundTripTime === "number" ? pair.currentRoundTripTime * 1000 : undefined,
+    pairSentBytes: pair?.bytesSent as number | undefined,
+    pairReceivedBytes: pair?.bytesReceived as number | undefined,
     receivedPackets: total(audio, "packetsReceived"),
     sentPackets: total(outbound, "packetsSent"),
     lostPackets: total(audio, "packetsLost"),

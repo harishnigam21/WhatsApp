@@ -7,9 +7,11 @@ async function handler(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
+  let isIceServers = false;
   try {
     const { path } = await params;
-
+    isIceServers = path.length === 3 && path[0] === "api" &&
+      path[1] === "call" && path[2] === "ice-servers";
     const cookieStore = await cookies();
     const accessToken = cookieStore.get("actk")?.value;
 
@@ -23,7 +25,10 @@ async function handler(
       path[0] === "api" &&
       (publicRoutes.includes(path[1]) || publicRoutes.includes(path[2]));
     if (!accessToken && !isPublicRoute) {
-      return Response.json({ message: "Unauthorized" }, { status: 401 });
+      return Response.json({ message: "Unauthorized" }, {
+        status: 401,
+        headers: isIceServers ? { "Cache-Control": "no-store" } : undefined,
+      });
     }
 
     const targetUrl = new URL(
@@ -33,7 +38,11 @@ async function handler(
 
     const headers = new Headers();
 
-    headers.set("Authorization", `Bearer ${accessToken}`);
+    if (isIceServers && accessToken) {
+      headers.set("Cookie", `actk=${encodeURIComponent(accessToken)}`);
+    } else {
+      headers.set("Authorization", `Bearer ${accessToken}`);
+    }
 
     const contentType = req.headers.get("content-type");
 
@@ -49,9 +58,11 @@ async function handler(
           ? await req.arrayBuffer()
           : undefined,
       cache: "no-store",
+      signal: isIceServers ? req.signal : undefined,
     });
 
     const responseHeaders = new Headers();
+    if (isIceServers) responseHeaders.set("Cache-Control", "no-store");
     const contentTypeRes = response.headers.get("Content-Type");
     if (contentTypeRes) {
       responseHeaders.set("Content-Type", contentTypeRes);
@@ -66,8 +77,11 @@ async function handler(
       headers: responseHeaders,
     });
   } catch (error) {
-    console.log(error);
-    return Response.json({ message: "Internal server error" }, { status: 500 });
+    if (!isIceServers) console.log(error);
+    return Response.json({ message: "Internal server error" }, {
+      status: 500,
+      headers: isIceServers ? { "Cache-Control": "no-store" } : undefined,
+    });
   }
 }
 

@@ -24,6 +24,8 @@ export default function CallStats() {
         } catch {
           if (!stopped) setStats(undefined);
         }
+      } else if (!stopped) {
+        setStats(undefined);
       }
       if (!stopped) timer = setTimeout(() => void poll(), 2000);
     };
@@ -37,9 +39,13 @@ export default function CallStats() {
   return (
     <details className="mt-2 text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>WebRTC diagnostics</summary>
+      <p>Connection / ICE state: {stats?.connectionState ?? "-"} / {stats?.iceConnectionState ?? "-"}</p>
+      <p>Selected pair: {stats?.pairId ?? "-"}</p>
       <p>ICE pair: {stats?.localType ?? "—"} → {stats?.remoteType ?? "—"}</p>
       <p>ICE protocol: {stats?.protocol ?? "—"}</p>
       <p>Round trip: {format(stats?.roundTripMs, " ms")}</p>
+      <p>TURN relay protocol: {stats?.relayProtocol ?? "-"}</p>
+      <p>Pair bytes sent / received: {format(stats?.pairSentBytes)} / {format(stats?.pairReceivedBytes)}</p>
       <p>RTP packets sent / received: {format(stats?.sentPackets)} / {format(stats?.receivedPackets)}</p>
       <p>Inbound packet loss / jitter: {format(stats?.lostPackets)} / {format(stats?.jitterMs, " ms")}</p>
       <p>RTP bytes sent / received: {format(stats?.sentBytes)} / {format(stats?.receivedBytes)}</p>

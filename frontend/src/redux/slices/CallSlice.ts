@@ -46,6 +46,7 @@ export interface CallState {
   negotiationGeneration: number;
   mediaRecoveryStatus: "idle" | "passive" | "waiting_for_signaling" | "restarting";
   iceRestartAttempts: number;
+  iceConfigurationSource: "turn" | "stun" | "fallback" | null;
   mediaRecoveryFailure: string | null;
   recoveryAttempt: number;
   recoveryFailure: string | null;
@@ -81,6 +82,7 @@ const initialState: CallState = {
   negotiationGeneration: 0,
   mediaRecoveryStatus: "idle",
   iceRestartAttempts: 0,
+  iceConfigurationSource: null,
   mediaRecoveryFailure: null,
   recoveryAttempt: 0,
   recoveryFailure: null,

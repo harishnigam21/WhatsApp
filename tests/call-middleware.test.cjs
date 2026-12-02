@@ -18,6 +18,8 @@ test("same-contact redial waits for old hang-up and logout releases the new micr
       list.push(listener);
       routes.set(event, list);
     },
+    disconnect() { this.connected = false; },
+    connect() { this.connected = true; },
   };
   socket.volatile = socket;
   const load = Module._load;
@@ -30,9 +32,11 @@ test("same-contact redial waits for old hang-up and logout releases the new micr
   const { socketMiddleware } = require("../frontend/src/redux/socketMiddleware.ts");
   const actions = require("../frontend/src/redux/callActions.ts");
   const { setCall, default: call } = require("../frontend/src/redux/slices/CallSlice.ts");
-  const { setLoginStatus, default: user } = require("../frontend/src/redux/slices/UserSlice.ts");
+  const { setLoginStatus, setUser, default: user } = require("../frontend/src/redux/slices/UserSlice.ts");
   const { callRecoveryService } = require("../frontend/src/services/calling/CallRecoveryService.ts");
   const { webRTCService } = require("../frontend/src/services/webrtc/WebRTCService.ts");
+  const { iceConfigurationService, isIceAuthenticationError } =
+    require("../frontend/src/services/webrtc/IceConfigurationService.ts");
 
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const prompts = [];
@@ -82,9 +86,36 @@ test("same-contact redial waits for old hang-up and logout releases the new micr
   assert.equal(request.data.attemptId, state().initiationAttemptId);
   routes.get("call:initiated")[0]({ callId: "new", attemptId: request.data.attemptId, receiverId: "contact", type: "audio", recoveryToken: "fixture" });
   store.dispatch(setCall({ status: "connected", connectedAt: new Date().toISOString() }));
+  const response = deferred();
+  let signal;
+  const fetch = t.mock.method(global, "fetch", (_path, options) => {
+    signal = options.signal;
+    return response.promise;
+  });
+  const pendingIce = assert.rejects(iceConfigurationService.get(), /abort|cancel/i);
   store.dispatch(setLoginStatus("unauthenticated"));
+  assert.equal(signal.aborted, true);
+  response.resolve(Response.json({
+    success: true, iceServers: [{ urls: ["stun:stun.example.com"] }], expiresAt: null,
+  }));
+  await pendingIce;
+  await assert.rejects(iceConfigurationService.get(), isIceAuthenticationError);
   assert.equal(state().status, "ended");
   assert.equal(callRecoveryService.getCredentials(), null);
   assert.equal(stopped, 1);
   assert.equal(clock.size, 0);
+
+  fetch.mock.mockImplementation(async () => Response.json({
+    success: true, iceServers: [{ urls: ["stun:stun.example.com"] }], expiresAt: null,
+  }));
+  store.dispatch(setUser({ _id: "alice" }));
+  store.dispatch(setLoginStatus("authenticated"));
+  store.dispatch({ type: "socket/connect", payload: "alice" });
+  assert.equal((await iceConfigurationService.get()).source, "stun");
+  store.dispatch(setUser({ _id: "bob" }));
+  await assert.rejects(iceConfigurationService.get(), isIceAuthenticationError);
+  store.dispatch({ type: "socket/connect", payload: "bob" });
+  assert.equal((await iceConfigurationService.get()).source, "stun");
+  assert.equal(fetch.mock.callCount(), 3);
+  store.dispatch({ type: "socket/disconnect" });
 });

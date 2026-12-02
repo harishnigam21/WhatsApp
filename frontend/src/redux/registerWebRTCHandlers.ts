@@ -2,6 +2,14 @@ import type { Socket } from "socket.io-client";
 import type { Dispatch, UnknownAction } from "@reduxjs/toolkit";
 import { CallState, setCall } from "./slices/CallSlice";
 import { webRTCService } from "@/services/webrtc/WebRTCService";
+import {
+  ICE_REFRESH_MARGIN_SECONDS,
+  IceRelayUnavailableError,
+  iceConfigurationService,
+  isIceAuthenticationError,
+  type IceConfiguration,
+} from "@/services/webrtc/IceConfigurationService";
+import { getAudioCallStats } from "@/services/webrtc/getAudioCallStats";
 
 interface WebRTCStore {
   dispatch: Dispatch<UnknownAction>;
@@ -50,6 +58,10 @@ interface Session {
   callId: string;
   caller: boolean;
   pc?: RTCPeerConnection;
+  iceTransportPolicy: RTCIceTransportPolicy;
+  iceExpiresAt: number | null;
+  iceRenewAt: number;
+  renewingIce: boolean;
   exchange?: Exchange;
   offer?: Offer;
   incoming: Map<number, Map<string, { candidate: RTCIceCandidateInit; applied: boolean }>>;
@@ -72,6 +84,7 @@ const MAX_RESTARTS = 3;
 const MAX_CANDIDATES = 128;
 const MAX_DELIVERIES = 5;
 const ACK_TIMEOUT = 1_500;
+const RENEWAL_RECHECK_MS = 30_000;
 
 const newDelivery = (): Delivery => ({ acknowledged: false, attempts: 0 });
 
@@ -206,12 +219,34 @@ export const registerWebRTCHandlers = (
     kick(current);
   };
 
+  const trackIceConfiguration = (current: Session, config: IceConfiguration) => {
+    current.iceExpiresAt = config.expiresAt;
+    if (config.expiresAt === null) {
+      current.iceRenewAt = Infinity;
+    } else {
+      const remaining = config.expiresAt - Date.now() / 1000;
+      const margin = remaining > ICE_REFRESH_MARGIN_SECONDS
+        ? ICE_REFRESH_MARGIN_SECONDS : remaining / 2;
+      current.iceRenewAt = (config.expiresAt - margin) * 1000;
+    }
+    update({ iceConfigurationSource: config.source });
+  };
+
+  const getIceConfiguration = (current: Session) =>
+    iceConfigurationService.get({ requireTurn: current.iceTransportPolicy === "relay" });
+
   const ensurePeer = async (current: Session) => {
     if (current.pc) return current.pc;
     await webRTCService.initializeLocalStream();
     if (!isCurrent(current)) return;
-    const pc = webRTCService.createPeerConnection();
+    const config = await getIceConfiguration(current);
+    if (!isCurrent(current)) return;
+    const pc = webRTCService.createPeerConnection({
+      iceServers: config.iceServers,
+      iceTransportPolicy: current.iceTransportPolicy,
+    });
     current.pc = pc;
+    trackIceConfiguration(current, config);
     const onState = () => observe(current, pc);
     pc.onconnectionstatechange = onState;
     pc.oniceconnectionstatechange = onState;
@@ -239,6 +274,40 @@ export const registerWebRTCHandlers = (
     });
     onState();
     return pc;
+  };
+
+  const configureRestart = (current: Session, pc: RTCPeerConnection, config: IceConfiguration) => {
+    try {
+      pc.setConfiguration({ ...pc.getConfiguration(), iceServers: config.iceServers });
+    } catch {
+      throw new Error("Could not update ICE servers for media recovery");
+    }
+    trackIceConfiguration(current, config);
+  };
+
+  const renewActiveIce = async (current: Session, pc: RTCPeerConnection) => {
+    if (!isCurrent(current) || current.recovery || current.renewingIce ||
+      !isHealthy(pc) || !ready() || Date.now() < current.iceRenewAt ||
+      current.iceExpiresAt === null) return;
+
+    current.renewingIce = true;
+    current.iceRenewAt = Date.now() + RENEWAL_RECHECK_MS;
+    try {
+      const config = await iceConfigurationService.get({ allowFallback: false });
+      if (!isCurrent(current) || current.recovery || !ready() ||
+        config.expiresAt === null || config.expiresAt <= current.iceExpiresAt) return;
+      // A healthy direct pair can keep carrying media without a new allocation.
+      const usesRelay = current.iceTransportPolicy === "relay" ||
+        (await getAudioCallStats(pc)).localType === "relay";
+      if (!usesRelay || !isCurrent(current) || current.recovery ||
+        !isHealthy(pc) || !ready()) return;
+      beginRecovery(current, null, 0, true);
+      kick(current);
+    } catch (error) {
+      if (isIceAuthenticationError(error)) fail(current, error.message);
+    } finally {
+      current.renewingIce = false;
+    }
   };
 
   const send = (
@@ -287,13 +356,16 @@ export const registerWebRTCHandlers = (
   const createOffer = async (current: Session, restart: boolean) => {
     const pc = await ensurePeer(current);
     if (!pc || !isCurrent(current) || !ready()) return;
+    const config = restart ? await getIceConfiguration(current) : undefined;
+    if (!isCurrent(current) || !ready()) return;
     if (pc.signalingState === "have-local-offer") {
       await pc.setLocalDescription({ type: "rollback" });
       if (!isCurrent(current) || !ready()) return;
     }
 
     const exchange = newExchange(current, (current.exchange?.generation ?? 0) + 1);
-    if (restart) {
+    if (config) {
+      configureRestart(current, pc, config);
       pc.restartIce();
       console.info("Starting ICE restart", { callId: current.callId, generation: exchange.generation });
     }
@@ -308,10 +380,12 @@ export const registerWebRTCHandlers = (
   const answerOffer = async (current: Session, { generation, offer }: Offer) => {
     const pc = await ensurePeer(current);
     if (!pc || !isCurrent(current) || !ready()) return;
-    if (current.offer?.generation !== generation) return;
+    const config = generation > 1 && current.exchange ? await getIceConfiguration(current) : undefined;
+    if (!isCurrent(current) || !ready() || current.offer?.generation !== generation) return;
     current.offer = undefined;
     if (generation > 1) beginRecovery(current, null, 0, true);
     const exchange = newExchange(current, generation);
+    if (config) configureRestart(current, pc, config);
     exchange.remote = offer;
     await pc.setRemoteDescription(offer);
     if (!isCurrent(current)) return;
@@ -430,7 +504,8 @@ export const registerWebRTCHandlers = (
     void drive(current).catch((error: unknown) => {
       if (!isCurrent(current)) return;
       const reason = error instanceof Error ? error.message : "WebRTC negotiation failed";
-      if (!current.pc || current.pc.signalingState === "closed") {
+      if (isIceAuthenticationError(error) || error instanceof IceRelayUnavailableError ||
+        !current.pc || current.pc.signalingState === "closed") {
         fail(current, reason);
         return;
       }
@@ -451,6 +526,10 @@ export const registerWebRTCHandlers = (
     const current: Session = {
       callId,
       caller: getCall().direction === "outgoing",
+      iceTransportPolicy: webRTCService.getIceTransportPolicy(),
+      iceExpiresAt: null,
+      iceRenewAt: Infinity,
+      renewingIce: false,
       incoming: new Map(),
       initialDeadline: performance.now() + INITIAL_TIMEOUT,
       recoveryId: 0,
@@ -467,6 +546,9 @@ export const registerWebRTCHandlers = (
             beginRecovery(current, "Initial WebRTC connection timed out", 0);
           }
           kick(current);
+          if (current.pc && current.exchange?.completeAt !== undefined) {
+            void renewActiveIce(current, current.pc);
+          }
         }
       }, 500),
     };

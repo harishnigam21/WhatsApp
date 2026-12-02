@@ -10,6 +10,7 @@ tests
 !/tests/socket-wire.test.cjs
 !/tests/support.cjs
 !/tests/turn-credentials.test.cjs
+!/tests/ice-configuration.test.cjs
 backend/package-lock.json
 frontend/package-lock.json
 backend/serviceAccountKey.json

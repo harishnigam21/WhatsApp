@@ -1,14 +1,10 @@
+import { iceConfigurationService } from "./IceConfigurationService";
+
 class WebRTCService {
   private localStream: MediaStream | null = null;
 
   private peerConnection: RTCPeerConnection | null = null;
-  private readonly configuration: RTCConfiguration = {
-    iceServers: [
-      {
-        urls: "stun:stun.l.google.com:19302",
-      },
-    ],
-  };
+  private testIceTransportPolicy: RTCIceTransportPolicy = "all";
 
   private onIceCandidateCallback:
     | ((candidate: RTCIceCandidateInit) => void)
@@ -154,7 +150,17 @@ class WebRTCService {
     this.onIceCandidateCallback = callback;
   }
 
-  createPeerConnection(): RTCPeerConnection {
+  getIceTransportPolicy(): RTCIceTransportPolicy {
+    return process.env.NODE_ENV === "development" ? this.testIceTransportPolicy : "all";
+  }
+
+  setTestIceTransportPolicy(policy: RTCIceTransportPolicy): void {
+    if (process.env.NODE_ENV === "development" && !this.peerConnection) {
+      this.testIceTransportPolicy = policy;
+    }
+  }
+
+  createPeerConnection(configuration: RTCConfiguration): RTCPeerConnection {
     // Reuse an existing connection
     if (
       this.peerConnection &&
@@ -167,7 +173,7 @@ class WebRTCService {
       throw new Error("Local media stream is not initialized");
     }
 
-    const peerConnection = new RTCPeerConnection(this.configuration);
+    const peerConnection = new RTCPeerConnection(configuration);
 
     this.peerConnection = peerConnection;
 
@@ -211,6 +217,7 @@ class WebRTCService {
   }
 
   closePeerConnection(): void {
+    iceConfigurationService.cancelPending();
     this.onIceCandidateCallback = null;
 
     if (this.peerConnection) {

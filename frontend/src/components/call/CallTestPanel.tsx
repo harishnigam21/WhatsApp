@@ -49,6 +49,7 @@ export default function CallTestPanel({ receiverId }: Props) {
   const drag = useRef<{ pointerId: number; offset: Position } | null>(null);
   const [position, setPosition] = useState<Position | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [icePolicy, setIcePolicy] = useState(() => webRTCService.getIceTransportPolicy());
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -172,6 +173,9 @@ export default function CallTestPanel({ receiverId }: Props) {
           <p>Remote signaling: {call.remoteSignalingStatus}</p>
           <p>WebRTC: {call.mediaConnectionState}</p>
           <p>ICE: {call.iceConnectionState}</p>
+          {isActive && call.iceConfigurationSource === "fallback" && (
+            <p role="status">ICE configuration unavailable. Using STUN only.</p>
+          )}
           <p>SDP signaling: {call.sdpSignalingState}</p>
           <p>Negotiation generation: {call.negotiationGeneration}</p>
           <p>Media recovery: {call.mediaRecoveryStatus}</p>
@@ -180,6 +184,23 @@ export default function CallTestPanel({ receiverId }: Props) {
           {call.recoveryAttempt > 0 && <p>Recovery attempts: {call.recoveryAttempt}</p>}
           {call.recoveryFailure && <p>Recovery failure: {call.recoveryFailure}</p>}
         </div>
+        {process.env.NODE_ENV === "development" && (
+          <label className="mt-2 flex items-center gap-2 text-xs">
+            ICE transport
+            <select
+              className="rounded bg-neutral-800 p-1"
+              disabled={isActive}
+              value={icePolicy}
+              onChange={(event) => {
+                webRTCService.setTestIceTransportPolicy(event.target.value === "relay" ? "relay" : "all");
+                setIcePolicy(webRTCService.getIceTransportPolicy());
+              }}
+            >
+              <option value="all">Normal</option>
+              <option value="relay">Force TURN</option>
+            </select>
+          </label>
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           {/* Initiate call */}
           {!isActive && receiverId && (

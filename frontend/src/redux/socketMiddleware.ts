@@ -24,6 +24,7 @@ import {
   DeviceMetadata,
   removeQRparticipants,
   setLoginStatus,
+  setUser,
   setQRSession,
 } from "./slices/UserSlice";
 import { registerCallSocketHandlers } from "./registerCallSocketHandlers";
@@ -41,17 +42,35 @@ import { setMuted } from "./slices/CallSlice";
 import { webRTCService } from "@/services/webrtc/WebRTCService";
 import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
 import { createAcceptanceCredential } from "@/services/calling/CallRecoveryService";
+import { iceConfigurationService } from "@/services/webrtc/IceConfigurationService";
 
 export let socket: Socket | null = null;
 let callHandlers: ReturnType<typeof registerCallSocketHandlers> | undefined;
+let socketUserId: string | null = null;
+
+const disconnectSocket = () => {
+  iceConfigurationService.setUser(null);
+  callHandlers?.disposeCall();
+  socket?.disconnect();
+  socket = null;
+  socketUserId = null;
+  callHandlers = undefined;
+};
 
 export const socketMiddleware: Middleware =
   (store) => (next) => (action: any) => {
+    if (setUser.match(action) && action.payload?._id && socketUserId &&
+      action.payload._id !== socketUserId) {
+      disconnectSocket();
+    }
     if (action.type === "socket/connect") {
       const userId = action.payload;
 
       if (!userId) return next(action);
+      if (socketUserId && socketUserId !== userId) disconnectSocket();
+      iceConfigurationService.setUser(userId);
       if (!socket) {
+        socketUserId = userId;
         socket = io(process.env.NEXT_PUBLIC_BACKEND_HOST, {
           withCredentials: true,
           autoConnect: true,
@@ -260,16 +279,9 @@ export const socketMiddleware: Middleware =
       return;
     }
 
-    if (setLoginStatus.match(action) && action.payload === "unauthenticated") {
-      callHandlers?.disposeCall();
-    }
-
-    // DISCONNECT
-    if (action.type === "socket/disconnect" && socket) {
-      callHandlers?.disposeCall();
-      socket.disconnect();
-      socket = null;
-      callHandlers = undefined;
+    if (action.type === "socket/disconnect" ||
+      (setLoginStatus.match(action) && action.payload === "unauthenticated")) {
+      disconnectSocket();
     }
 
     if (simulateIceRestart.match(action)) {

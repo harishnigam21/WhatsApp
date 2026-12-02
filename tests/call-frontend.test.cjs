@@ -6,10 +6,11 @@ const { fakeClock, deferred, settle } = require("./support.cjs");
 const { registerCallSocketHandlers } = require("../frontend/src/redux/registerCallSocketHandlers.ts");
 const { callRecoveryService: credentials } = require("../frontend/src/services/calling/CallRecoveryService.ts");
 const { webRTCService: media } = require("../frontend/src/services/webrtc/WebRTCService.ts");
+const { iceConfigurationService } = require("../frontend/src/services/webrtc/IceConfigurationService.ts");
 const { getAudioCallStats } = require("../frontend/src/services/webrtc/getAudioCallStats.ts");
 const { default: reducer } = require("../frontend/src/redux/slices/CallSlice.ts");
 
-function fixture(t) {
+function fixture(t, { dynamicIce = false } = {}) {
   const clock = fakeClock(t);
   const routes = new Map();
   const sent = [];
@@ -31,16 +32,36 @@ function fixture(t) {
     async setLocalDescription(value) { this.localDescription = value; this.signalingState = value.type === "offer" ? "have-local-offer" : "stable"; },
     async setRemoteDescription(value) { this.remote.push(value); this.signalingState = value.type === "offer" ? "have-remote-offer" : "stable"; },
     async addIceCandidate(value) { this.candidates.push(value); },
-    restartIce() { this.restarts++; },
+    getConfiguration() { return this.configuration; },
+    setConfiguration(value) { this.configuration = value; this.operations.push("configure"); },
+    restartIce() { this.restarts++; this.operations.push("restart"); },
+    operations: [],
     change(value) { this.connectionState = value; this.iceConnectionState = value; this.oniceconnectionstatechange?.(); },
   };
   t.mock.method(media, "initializeLocalStream", async () => ({}));
-  t.mock.method(media, "createPeerConnection", () => { createCount++; return peer; });
-  t.mock.method(media, "cleanup", () => { closeCount++; });
+  t.mock.method(media, "createPeerConnection", (configuration) => {
+    createCount++;
+    peer.configuration = { ...configuration, bundlePolicy: "max-bundle" };
+    return peer;
+  });
+  t.mock.method(media, "cleanup", () => {
+    iceConfigurationService.cancelPending();
+    closeCount++;
+  });
+  iceConfigurationService.setUser("user");
+  if (!dynamicIce) {
+    t.mock.method(iceConfigurationService, "get", async () => ({
+      iceServers: [{ urls: ["stun:stun.example.com"] }], expiresAt: null, source: "stun",
+    }));
+  }
   const dispatch = (action) => { call = reducer(call, action); };
   const update = (payload) => dispatch({ type: "call/setCall", payload });
   const controller = registerCallSocketHandlers(socket, { dispatch, getState: () => ({ call }) }, "user");
-  t.after(() => { controller.disposeCall(); credentials.clearCredentials(); });
+  t.after(() => {
+    controller.disposeCall();
+    credentials.clearCredentials();
+    iceConfigurationService.setUser(null);
+  });
   const receive = (event, data) => routes.get(event)(data);
   const last = (event) => sent.filter((item) => item.event === event).at(-1);
   const drop = () => { socket.connected = false; socket.id = undefined; receive("disconnect", "forced close"); };
@@ -82,6 +103,186 @@ function fixture(t) {
     get call() { return call; }, get createCount() { return createCount; }, get closeCount() { return closeCount; },
   };
 }
+
+function dynamicTurnResponse(ttl = 130) {
+  const expiresAt = Math.floor(Date.now() / 1000) + ttl;
+  return Response.json({
+    success: true,
+    iceServers: [
+      { urls: ["stun:stun.l.google.com:19302"] },
+      {
+        urls: ["turn:turn.example.com:3478?transport=udp"],
+        username: `${expiresAt}:user`,
+        credential: "/2QzgP9f0FtKNUxdILJctLwACBE=",
+      },
+    ],
+    expiresAt,
+  });
+}
+
+function selectedPair(localType) {
+  return new Map([
+    ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
+    ["pair", { type: "candidate-pair", localCandidateId: "local", remoteCandidateId: "remote" }],
+    ["local", { candidateType: localType }],
+    ["remote", { candidateType: "srflx" }],
+  ]);
+}
+
+test("receiver buffers early candidates and waits for ICE configuration before a forced relay peer", async (t) => {
+  const f = fixture(t, { dynamicIce: true });
+  const response = deferred();
+  const policy = t.mock.method(media, "getIceTransportPolicy", () => "relay");
+  t.mock.method(global, "fetch", () => response.promise);
+  await f.boot("incoming");
+  f.ice(1, "a1");
+  f.offer(1);
+  await settle();
+  assert.equal(f.createCount, 0);
+  policy.mock.mockImplementation(() => "all");
+  response.resolve(dynamicTurnResponse());
+  await settle();
+  assert.equal(f.createCount, 1);
+  assert.equal(f.peer.configuration.iceTransportPolicy, "relay");
+  assert.equal(f.peer.configuration.iceServers.length, 2);
+  assert.equal(f.peer.answers, 1);
+  assert.equal(f.peer.candidates.length, 1);
+});
+
+test("ending a call during ICE fetch aborts it and a late reply cannot create a peer", async (t) => {
+  const f = fixture(t, { dynamicIce: true });
+  const response = deferred();
+  let signal;
+  t.mock.method(global, "fetch", (_path, options) => {
+    signal = options.signal;
+    return response.promise;
+  });
+  await f.boot();
+  assert.equal(f.createCount, 0);
+  f.controller.endCall();
+  f.last("call:end").ack(null, { success: true });
+  assert.equal(signal.aborted, true);
+  response.resolve(dynamicTurnResponse());
+  await settle();
+  assert.equal(f.call.status, "ended");
+  assert.equal(f.createCount, 0);
+  assert.equal(f.clock.size, 0);
+});
+
+test("ICE restart waits for refreshed credentials before reconfiguring the same peer", async (t) => {
+  const f = fixture(t, { dynamicIce: true });
+  const refresh = deferred();
+  let requests = 0;
+  t.mock.method(global, "fetch", () => ++requests === 1
+    ? Promise.resolve(dynamicTurnResponse()) : refresh.promise);
+  await f.establish();
+  const originalConnectedAt = f.call.connectedAt;
+  const originalUsername = f.peer.configuration.iceServers[1].username;
+  f.update({ isMuted: true });
+  f.peer.change("disconnected");
+  await f.clock.advance(10_000);
+  assert.equal(requests, 1);
+  // The passive restart used the original valid configuration at 4 seconds.
+  assert.deepEqual(f.peer.operations, ["configure", "restart"]);
+  f.peer.change("failed");
+  await f.clock.advance(2_000);
+  assert.equal(requests, 2);
+  assert.equal(f.peer.restarts, 1);
+  refresh.resolve(dynamicTurnResponse());
+  await settle();
+  assert.deepEqual(f.peer.operations, ["configure", "restart", "configure", "restart"]);
+  assert.notEqual(f.peer.configuration.iceServers[1].username, originalUsername);
+  assert.equal(f.peer.configuration.bundlePolicy, "max-bundle");
+  assert.equal(f.peer.configuration.iceTransportPolicy, "all");
+  assert.equal(f.createCount, 1);
+  assert.equal(f.call.connectedAt, originalConnectedAt);
+  assert.equal(f.call.isMuted, true);
+});
+
+test("long call renewal refreshes a relay pair through existing recovery and leaves a direct pair connected", async (t) => {
+  for (const candidateType of ["host", "relay"]) {
+    await t.test(candidateType, async (context) => {
+      const f = fixture(context, { dynamicIce: true });
+      const fetch = context.mock.method(global, "fetch", async () => dynamicTurnResponse());
+      f.peer.getStats = async () => selectedPair(candidateType);
+      await f.establish();
+      const originalConnectedAt = f.call.connectedAt;
+      const originalUsername = f.peer.configuration.iceServers[1].username;
+      await f.clock.advance(9_999);
+      assert.equal(fetch.mock.callCount(), 1);
+      await f.clock.advance(1);
+      assert.equal(fetch.mock.callCount(), 2);
+      if (candidateType === "relay") {
+        assert.deepEqual(f.peer.operations, ["configure", "restart"]);
+        assert.notEqual(f.peer.configuration.iceServers[1].username, originalUsername);
+        assert.equal(f.last("call:offer").data.generation, 2);
+        f.ack("call:offer");
+        f.answer(2);
+        await settle();
+        await f.clock.advance(1_500);
+        assert.equal(f.call.mediaRecoveryStatus, "idle");
+      } else {
+        assert.deepEqual(f.peer.operations, []);
+        assert.equal(f.peer.configuration.iceServers[1].username, originalUsername);
+      }
+      assert.equal(f.createCount, 1);
+      assert.equal(f.call.connectedAt, originalConnectedAt);
+      f.controller.endCall();
+      f.last("call:end").ack(null, { success: true });
+      await f.clock.advance(120_000);
+      assert.equal(fetch.mock.callCount(), 2);
+    });
+  }
+});
+
+test("receiver relay renewal requests caller recovery and applies the new servers before answering", async (t) => {
+  const f = fixture(t, { dynamicIce: true });
+  const fetch = t.mock.method(global, "fetch", async () => dynamicTurnResponse());
+  f.peer.getStats = async () => selectedPair("relay");
+  await f.boot("incoming");
+  f.offer(1);
+  await settle();
+  f.ack("call:answer");
+  f.peer.change("connected");
+  await settle();
+  const originalUsername = f.peer.configuration.iceServers[1].username;
+  await f.clock.advance(10_000);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(f.last("call:request-media-recovery").data.generation, 1);
+  assert.deepEqual(f.peer.operations, []);
+  f.ice(2, "a2");
+  f.offer(2);
+  await settle();
+  assert.equal(f.createCount, 1);
+  assert.equal(f.peer.restarts, 0);
+  assert.deepEqual(f.peer.operations, ["configure"]);
+  assert.notEqual(f.peer.configuration.iceServers[1].username, originalUsername);
+  assert.equal(f.last("call:answer").data.generation, 2);
+  assert.equal(f.peer.candidates[0].usernameFragment, "a2");
+});
+
+test("forced relay unavailability and unauthorized renewal use the call failure path", async (t) => {
+  await t.test("forced relay", async (context) => {
+    const f = fixture(context, { dynamicIce: true });
+    context.mock.method(media, "getIceTransportPolicy", () => "relay");
+    context.mock.method(global, "fetch", async () => new Response(null, { status: 503 }));
+    await f.boot();
+    assert.equal(f.createCount, 0);
+    assert.equal(f.call.status, "failed");
+    assert.match(f.call.error, /Forced TURN/);
+  });
+  await t.test("unauthorized renewal", async (context) => {
+    const f = fixture(context, { dynamicIce: true });
+    let requests = 0;
+    context.mock.method(global, "fetch", async () => ++requests === 1
+      ? dynamicTurnResponse() : new Response(null, { status: 403 }));
+    await f.establish();
+    await f.clock.advance(10_000);
+    assert.equal(f.call.status, "failed");
+    assert.match(f.call.error, /session expired/i);
+    assert.equal(f.peer.restarts, 0);
+  });
+});
 
 test("outgoing call, lost acknowledgement, independent peer recovery, passive media, duration and mute", async (t) => {
   const f = fixture(t);
@@ -283,12 +484,18 @@ test("stats expose RTP counters and selected-pair aggregates without addresses",
     ["audio", { type: "inbound-rtp", kind: "audio", transportId: "transport", packetsReceived: 7, packetsLost: 1, jitter: 0.03, bytesReceived: 800 }],
     ["out", { type: "outbound-rtp", kind: "audio", packetsSent: 9, bytesSent: 1200 }],
     ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
-    ["pair", { type: "candidate-pair", localCandidateId: "local", remoteCandidateId: "remote", currentRoundTripTime: 0.05 }],
-    ["local", { candidateType: "host", protocol: "udp", address: "private" }],
+    ["pair", { type: "candidate-pair", localCandidateId: "local", remoteCandidateId: "remote", currentRoundTripTime: 0.05, bytesSent: 1500, bytesReceived: 900 }],
+    ["unused-pair", { type: "candidate-pair", nominated: true, localCandidateId: "unused-relay" }],
+    ["unused-relay", { candidateType: "relay", protocol: "udp", relayProtocol: "tls" }],
+    ["local", { candidateType: "relay", protocol: "udp", relayProtocol: "tcp", address: "private" }],
     ["remote", { candidateType: "srflx", address: "private" }],
   ];
-  const stats = await getAudioCallStats({ getStats: async () => new Map(entries) });
-  assert.deepEqual(stats, { localType: "host", remoteType: "srflx", protocol: "udp", roundTripMs: 50,
+  const stats = await getAudioCallStats({
+    getStats: async () => new Map(entries), connectionState: "connected", iceConnectionState: "completed",
+  });
+  assert.deepEqual(stats, { pairId: "pair", connectionState: "connected", iceConnectionState: "completed",
+    localType: "relay", remoteType: "srflx", protocol: "udp", relayProtocol: "tcp", roundTripMs: 50,
+    pairSentBytes: 1500, pairReceivedBytes: 900,
     sentPackets: 9, receivedPackets: 7, lostPackets: 1, jitterMs: 30, receivedBytes: 800, sentBytes: 1200 });
 });
 
@@ -359,8 +566,9 @@ test("repeated media sessions close peers, detach audio and stop local and remot
   });
   for (let i = 0; i < 8; i++) {
     await media.initializeLocalStream();
-    const peer = media.createPeerConnection();
-    assert.equal(media.createPeerConnection(), peer);
+    const configuration = { iceServers: [{ urls: "stun:stun.example.com" }], iceTransportPolicy: "all" };
+    const peer = media.createPeerConnection(configuration);
+    assert.equal(media.createPeerConnection(configuration), peer);
     assert.equal(peer.added.length, 1);
     const remote = track("remote");
     peer.ontrack({ track: remote });

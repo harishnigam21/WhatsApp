@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "@/redux/Store";
 import { setLoginStatus, setUser } from "@/redux/slices/UserSlice";
+import { refreshAccessToken, requestAuthenticatedApi } from "@/utils/authenticatedApi";
 
 export type ApiResponse<T> = {
   success: boolean;
@@ -53,8 +54,6 @@ const useApi = <T = unknown>() => {
       setError(null);
       setStatus(null);
 
-      const updateUrl = `/api/proxy/${url}`;
-
       const makeRequest = async () => {
         const headers: Record<string, string> = {
           ...customHeaders,
@@ -64,10 +63,9 @@ const useApi = <T = unknown>() => {
           headers["Content-Type"] = "application/json";
         }
 
-        return fetch(updateUrl, {
+        return requestAuthenticatedApi(url, {
           method,
           headers,
-          credentials: "include",
           body:
             body instanceof FormData
               ? body
@@ -90,18 +88,12 @@ const useApi = <T = unknown>() => {
           retry
         ) {
           try {
-            const refreshRes = await fetch(
-              `${process.env.NEXT_PUBLIC_BACKEND_HOST}/api/auth/refresh`,
-              {
-                method: "GET",
-                credentials: "include",
-              },
-            );
+            const refreshRes = await refreshAccessToken();
 
             if (!refreshRes.ok) throw new Error("Refresh failed");
 
             const refreshData = await refreshRes.json();
-            dispatch(setUser(refreshData.data));
+            if (refreshData.data?._id) dispatch(setUser(refreshData.data));
             dispatch(setLoginStatus("authenticated"));
             return await sendRequest(
               url,
