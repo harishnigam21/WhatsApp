@@ -13,6 +13,7 @@ import { CallState, resetCall } from "@/redux/slices/CallSlice";
 import { toggleMute } from "@/redux/callActions";
 import { Mic, MicOff } from "lucide-react";
 import CallDuration from "./CallDuration";
+import CallStats from "./CallStats";
 import { socket } from "@/redux/socketMiddleware";
 
 interface Props {
@@ -196,6 +197,10 @@ export default function CallTestPanel({ receiverId }: Props) {
         >
           Trigger ICE Restart
         </button>
+      )}
+      {process.env.NODE_ENV === "development" && call.callId &&
+        (call.status === "connecting" || call.status === "connected") && (
+        <CallStats key={call.callId} />
       )}
     </div>
   );

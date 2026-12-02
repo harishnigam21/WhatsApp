@@ -84,7 +84,7 @@ export const registerCallSocketHandlers = (
 
   const media = registerWebRTCHandlers(socket, store, (callId, reason) => {
     if (!isCurrentCall(callId)) return;
-    console.info("Call media failed", { callId, reason });
+    console.info("Call media failed", { callId });
     endLocally("failed", { error: reason, mediaRecoveryFailure: reason });
   });
   const recovery = registerSignalingRecovery(
@@ -130,6 +130,18 @@ export const registerCallSocketHandlers = (
     if (call.callId) socket.emit("call:cancel", { callId: call.callId });
     else if (call.initiationAttemptId) {
       socket.emit("call:cancel", { attemptId: call.initiationAttemptId });
+    }
+  };
+
+  const endCall = () => {
+    const call = getCall();
+    if (call.direction === "outgoing" && (call.status === "initiating" || call.status === "ringing")) {
+      cancelOutgoing();
+    } else if (call.status === "ringing" && call.direction === "incoming" && call.callId) {
+      finish("rejected");
+      if (socket.connected) socket.emit("call:reject", { callId: call.callId });
+    } else {
+      endLocally("ended");
     }
   };
 
@@ -306,7 +318,7 @@ export const registerCallSocketHandlers = (
 
   return {
     disposeCall,
-    endCall: () => endLocally("ended"),
+    endCall,
     cancelOutgoing,
     sendInitiation,
     failInitiation,

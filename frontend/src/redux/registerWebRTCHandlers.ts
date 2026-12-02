@@ -341,8 +341,10 @@ export const registerWebRTCHandlers = (
       if (fragment && !hasUsername(exchange.remote.sdp, fragment)) continue;
       try {
         await pc.addIceCandidate(entry.candidate);
-      } catch (error) {
-        if (isCurrent(current)) console.warn("Could not apply ICE candidate", { generation: exchange.generation, error });
+      } catch {
+        if (isCurrent(current) && process.env.NODE_ENV === "development") {
+          console.warn("Could not apply ICE candidate", { generation: exchange.generation });
+        }
       }
     }
   };
@@ -388,7 +390,7 @@ export const registerWebRTCHandlers = (
 
     const recovery = current.recovery;
     const time = performance.now();
-    if (time >= current.syncAt && (!exchange?.completeAt || recovery)) {
+    if (time >= current.syncAt && (exchange?.completeAt === undefined || recovery)) {
       current.syncAt = time + 3_000;
       socket.volatile.emit("call:sync-media", { callId: current.callId, generation: exchange?.generation ?? 0 });
     }

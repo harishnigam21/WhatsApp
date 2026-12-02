@@ -84,54 +84,6 @@ class WebRTCService {
     }
   }
 
-  async debugAudioStats(): Promise<void> {
-    if (!this.peerConnection) return;
-
-    const stats = await this.peerConnection.getStats();
-
-    const audioStats: Record<string, unknown>[] = [];
-
-    stats.forEach((report) => {
-      if (report.kind !== "audio") return;
-
-      if (report.type === "media-source") {
-        audioStats.push({
-          type: "Microphone",
-          audioLevel: report.audioLevel,
-          totalAudioEnergy: report.totalAudioEnergy,
-        });
-      }
-
-      if (report.type === "outbound-rtp") {
-        audioStats.push({
-          type: "Outgoing",
-          bytesSent: report.bytesSent,
-          packetsSent: report.packetsSent,
-        });
-      }
-
-      if (report.type === "inbound-rtp") {
-        audioStats.push({
-          type: "Incoming",
-          bytesReceived: report.bytesReceived,
-          packetsReceived: report.packetsReceived,
-          audioLevel: report.audioLevel,
-          totalAudioEnergy: report.totalAudioEnergy,
-        });
-      }
-    });
-
-    console.table(audioStats);
-
-    console.log("Audio element:", {
-      paused: this.remoteAudio?.paused,
-      muted: this.remoteAudio?.muted,
-      volume: this.remoteAudio?.volume,
-      readyState: this.remoteAudio?.readyState,
-      currentTime: this.remoteAudio?.currentTime,
-    });
-  }
-
   async playRemoteAudio(): Promise<boolean> {
     if (!this.remoteStream) return false;
 
@@ -150,12 +102,8 @@ class WebRTCService {
     try {
       await this.remoteAudio.play();
 
-      console.log("Remote audio playback started");
-
       return true;
-    } catch (error) {
-      console.error("Remote audio playback failed:", error);
-
+    } catch {
       return false;
     }
   }
@@ -228,46 +176,16 @@ class WebRTCService {
       peerConnection.addTrack(track, this.localStream!);
     });
 
-    // Monitor overall connection state
-    peerConnection.onconnectionstatechange = () => {
-      console.log("Peer connection state:", peerConnection.connectionState);
-    };
-
-    // Monitor ICE connection state
-    peerConnection.oniceconnectionstatechange = () => {
-      console.log("ICE connection state:", peerConnection.iceConnectionState);
-    };
-
-    // Monitor signaling state
-    peerConnection.onsignalingstatechange = () => {
-      console.log("Signaling state:", peerConnection.signalingState);
-    };
-
-    // Listen for locally generated ICE candidates
     peerConnection.onicecandidate = (event) => {
-      if (!event.candidate) {
-        console.log("ICE candidate gathering completed");
-        return;
+      if (this.peerConnection === peerConnection && event.candidate) {
+        this.onIceCandidateCallback?.(event.candidate.toJSON());
       }
-
-      const candidate = event.candidate.toJSON();
-
-      console.log("Local ICE candidate:", candidate);
-
-      this.onIceCandidateCallback?.(candidate);
-    };
-
-    // Monitor ICE gathering state
-    peerConnection.onicegatheringstatechange = () => {
-      console.log("ICE gathering state:", peerConnection.iceGatheringState);
     };
 
     this.remoteStream = new MediaStream();
 
     peerConnection.ontrack = (event) => {
       if (this.peerConnection !== peerConnection) return;
-
-      console.log("Remote track received:", event.track.kind);
 
       if (event.track.kind !== "audio") return;
 
