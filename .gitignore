@@ -1,6 +1,14 @@
 todo.txt
 todolatest
 tests
+!/tests/
+/tests/*
+!/tests/call-backend.test.cjs
+!/tests/call-frontend.test.cjs
+!/tests/call-middleware.test.cjs
+!/tests/socket-lifecycle.test.cjs
+!/tests/socket-wire.test.cjs
+!/tests/support.cjs
 backend/package-lock.json
 frontend/package-lock.json
 backend/serviceAccountKey.json

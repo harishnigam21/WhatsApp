@@ -1,4 +1,5 @@
 import { registerCallMediaHandlers } from "./callMedia";
+import { checkCallRate, type CheckCallRate } from "../services/callRateLimiter";
 import { Server, Socket } from "socket.io";
 import { userSocketIds } from "../services/userSocketIds";
 import {
@@ -14,15 +15,13 @@ import type {
   CallParticipantAvailability,
   CallParticipantDisconnectedEvent,
   CallParticipantReconnectedEvent,
+  CallParticipantRecovery,
   CallSession,
   EndCallResponse,
   RecoverCallPayload,
   RecoverCallResponse,
 } from "../../types/call.types";
-import {
-  generateRecoveryToken,
-  verifyRecoveryToken,
-} from "../../utils/callRecoveryToken";
+import { verifyRecoveryToken } from "../../utils/callRecoveryToken";
 import {
   clearParticipantDisconnectTimeout,
   getDisconnectGracePeriod,
@@ -36,21 +35,26 @@ interface InitiateCallPayload {
 }
 interface AcceptCallPayload {
   callId: string;
+  recoveryTokenHash: string;
 }
 const getRecoveryDeadline = (disconnectedAt: Date): number =>
   disconnectedAt.getTime() + getDisconnectGracePeriod();
 
+const remainingRecoveryMs = (recovery: CallParticipantRecovery): number =>
+  Math.max(0, Math.ceil((recovery.disconnectExpiresAt ?? 0) - performance.now()));
+
 const getParticipantAvailability = (
-  disconnectedAt: Date | null | undefined,
+  recovery: CallParticipantRecovery | undefined,
 ): CallParticipantAvailability => {
-  if (!disconnectedAt) {
-    return { status: "connected", disconnectedAt: null, recoveryDeadline: null };
+  if (!recovery?.disconnectedAt) {
+    return { status: "connected", disconnectedAt: null, recoveryDeadline: null, remainingMs: null };
   }
 
   return {
     status: "disconnected",
-    disconnectedAt: disconnectedAt.toISOString(),
-    recoveryDeadline: new Date(getRecoveryDeadline(disconnectedAt)).toISOString(),
+    disconnectedAt: recovery.disconnectedAt.toISOString(),
+    recoveryDeadline: new Date(getRecoveryDeadline(recovery.disconnectedAt)).toISOString(),
+    remainingMs: remainingRecoveryMs(recovery),
   };
 };
 
@@ -97,12 +101,16 @@ const cancelRingingCall = (io: Server, session: CallSession, reason?: string) =>
   io.to(session.callerSocketId).emit("call:cancelled-confirmed", payload);
 };
 
-export const registerCallHandlers = (io: Server, socket: Socket) => {
+export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCallRate = checkCallRate) => {
   socket.on("call:initiate", (payload: InitiateCallPayload) => {
     const attemptId = typeof payload?.attemptId === "string" && payload.attemptId.length <= 64
       ? payload.attemptId : undefined;
     try {
       const callerId = socket.data.userId as string;
+      if (!limit(callerId, "initiate")) {
+        socket.emit("call:failed", { attemptId, reason: "rate_limited" });
+        return;
+      }
 
       if (
         !payload ||
@@ -204,8 +212,13 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
   socket.on("call:accept", (payload: AcceptCallPayload) => {
     try {
       const receiverId = socket.data.userId as string;
+      if (!limit(receiverId, "accept")) {
+        socket.emit("call:failed", { callId: payload?.callId, reason: "rate_limited" });
+        return;
+      }
 
-      if (!payload || typeof payload.callId !== "string") {
+      if (!payload || typeof payload.callId !== "string" ||
+        typeof payload.recoveryTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(payload.recoveryTokenHash)) {
         socket.emit("call:error", {
           callId: payload?.callId,
           message: "Invalid call acceptance request",
@@ -242,7 +255,19 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
       }
 
       // Prevent multiple devices from accepting the same call
+      const confirm = () => socket.emit("call:accepted-confirmed", {
+        callId: session.callId,
+        callerId: session.callerId,
+        type: session.type,
+        acceptedAt: session.acceptedAt,
+      });
       if (session.status !== "ringing") {
+        if (session.status === "accepted" && session.receiverSocketId === socket.id &&
+          session.receiverRecovery?.disconnectedAt === null &&
+          session.receiverRecovery.tokenHash === payload.recoveryTokenHash) {
+          confirm();
+          return;
+        }
         socket.emit("call:failed", {
           callId: payload.callId,
           reason: "call_already_handled",
@@ -254,10 +279,8 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
       session.status = "accepted";
       session.receiverSocketId = socket.id;
       session.acceptedAt = new Date();
-      const receiverRecovery = generateRecoveryToken();
-
       session.receiverRecovery = {
-        tokenHash: receiverRecovery.tokenHash,
+        tokenHash: payload.recoveryTokenHash,
         disconnectedAt: null,
       };
       // Notify caller
@@ -269,13 +292,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
       });
 
       // Confirm acceptance to the accepting device
-      socket.emit("call:accepted-confirmed", {
-        callId: session.callId,
-        callerId: session.callerId,
-        type: session.type,
-        acceptedAt: session.acceptedAt,
-        recoveryToken: receiverRecovery.token,
-      });
+      confirm();
 
       // Notify other receiver devices
       for (const receiverSocketId of session.receiverSocketIds) {
@@ -426,7 +443,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
         reply?.({ success: false, reason: "participant_still_connected" });
         return;
       }
-      if (Date.now() >= getRecoveryDeadline(recovery.disconnectedAt)) {
+      if (!remainingRecoveryMs(recovery)) {
         reply?.({ success: false, reason: "recovery_period_expired" });
         return;
       }
@@ -436,7 +453,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
     reply?.({ success: true, outcome: "ended" });
   });
 
-  registerCallMediaHandlers(io, socket);
+  registerCallMediaHandlers(io, socket, limit);
 
   socket.on(
     "call:recover",
@@ -448,6 +465,14 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
 
       try {
         const userId = socket.data.userId as string;
+        if (!socket.connected || !userId) {
+          acknowledge({ success: false, reason: "unauthorized" });
+          return;
+        }
+        if (!limit(userId, "recover")) {
+          acknowledge({ success: false, reason: "rate_limited" });
+          return;
+        }
 
         // 1. Validate payload
         if (
@@ -527,9 +552,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
             ? session.receiverRecovery
             : session.callerRecovery;
 
-        const otherParticipant = getParticipantAvailability(
-          otherRecovery?.disconnectedAt,
-        );
+        const otherParticipant = getParticipantAvailability(otherRecovery);
         const response: RecoverCallResponse = {
           success: true,
           callId,
@@ -555,14 +578,15 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
 
         // 7. Validate recovery deadline
         const recoveredAt = new Date();
-        if (recoveredAt.getTime() >= getRecoveryDeadline(recovery.disconnectedAt)) {
+        const remaining = remainingRecoveryMs(recovery);
+        if (!remaining) {
           acknowledge({
             success: false,
             reason: "recovery_period_expired",
           });
           return;
         }
-        const elapsed = recoveredAt.getTime() - recovery.disconnectedAt.getTime();
+        const elapsed = getDisconnectGracePeriod() - remaining;
 
         // 8. Replace the disconnected socket ID
         if (participant === "caller") {
@@ -578,6 +602,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
 
         // 9. Clear recovery state and timeout
         recovery.disconnectedAt = null;
+        delete recovery.disconnectExpiresAt;
 
         clearParticipantDisconnectTimeout(callId, participant);
 
@@ -722,7 +747,8 @@ const handleAcceptedCallDisconnect = (
   const callId = session.callId;
 
   const gracePeriod = getDisconnectGracePeriod();
-  const deadline = getRecoveryDeadline(disconnectedAt);
+  const deadline = performance.now() + gracePeriod;
+  recovery.disconnectExpiresAt = deadline;
 
   if (otherSocketId) {
     const event: CallParticipantDisconnectedEvent = {
@@ -730,8 +756,9 @@ const handleAcceptedCallDisconnect = (
       userId: disconnectedUserId,
       participant,
       disconnectedAt: disconnectedAt.toISOString(),
-      recoveryDeadline: new Date(deadline).toISOString(),
+      recoveryDeadline: new Date(getRecoveryDeadline(disconnectedAt)).toISOString(),
       gracePeriod,
+      remainingMs: remainingRecoveryMs(recovery),
     };
     io.to(otherSocketId).emit("call:participant-disconnected", event);
   }

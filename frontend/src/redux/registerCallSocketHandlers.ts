@@ -88,7 +88,11 @@ export const registerCallSocketHandlers = (
     endLocally("failed", { error: reason, mediaRecoveryFailure: reason });
   });
   const recovery = registerSignalingRecovery(
-    socket, getCall, update, fail, media.onSignalingReady,
+    socket, getCall, update, fail, () => {
+      const callId = getCall().callId;
+      if (callId) media.prepareSession(callId);
+      media.onSignalingReady();
+    },
   );
 
   const isInitiating = (attemptId?: string) => {
@@ -133,13 +137,43 @@ export const registerCallSocketHandlers = (
     }
   };
 
+  const sendAcceptance = (callId: string, token: string, recoveryTokenHash: string) => {
+    const socketId = socket.id;
+    callRecoveryService.setCredentials(callId, token);
+    let attempts = 0;
+    const send = () => {
+      const call = getCall();
+      if (!socket.connected || socket.id !== socketId || call.callId !== callId ||
+        call.status !== "ringing" || !callRecoveryService.hasCredentials(callId)) return;
+      if (attempts++ >= 4) {
+        finish("failed", { error: "Call acceptance timed out" });
+        socket.emit("call:end", { callId });
+        return;
+      }
+      initiationTimer = setTimeout(send, 2_000);
+      socket.emit("call:accept", { callId, recoveryTokenHash });
+    };
+    send();
+  };
+
+  const rejectIncoming = () => {
+    const call = getCall();
+    if (call.direction !== "incoming" || call.status !== "ringing" || !call.callId) return;
+    const accepting = callRecoveryService.hasCredentials(call.callId);
+    finish("rejected");
+    if (socket.connected) {
+      socket.emit("call:reject", { callId: call.callId });
+      // The acceptance may already have committed on this same binding.
+      if (accepting) socket.emit("call:end", { callId: call.callId });
+    }
+  };
+
   const endCall = () => {
     const call = getCall();
     if (call.direction === "outgoing" && (call.status === "initiating" || call.status === "ringing")) {
       cancelOutgoing();
     } else if (call.status === "ringing" && call.direction === "incoming" && call.callId) {
-      finish("rejected");
-      if (socket.connected) socket.emit("call:reject", { callId: call.callId });
+      rejectIncoming();
     } else {
       endLocally("ended");
     }
@@ -217,16 +251,18 @@ export const registerCallSocketHandlers = (
   socket.on("call:accepted-confirmed", (data: {
     callId: string;
     acceptedAt: string;
-    recoveryToken: string;
   }) => {
     const call = getCall();
-    if (call.callId !== data.callId || call.status !== "ringing" || call.direction !== "incoming") return;
+    if (call.callId !== data.callId || call.status !== "ringing" || call.direction !== "incoming" ||
+      !callRecoveryService.hasCredentials(data.callId)) return;
 
-    callRecoveryService.setCredentials(data.callId, data.recoveryToken);
+    clearTimeout(initiationTimer);
+    initiationTimer = undefined;
     update({
       status: "connecting",
       acceptedAt: data.acceptedAt,
       remoteSignalingStatus: "connected",
+      isRequestingMedia: false,
     });
     media.prepareSession(data.callId);
   });
@@ -289,9 +325,11 @@ export const registerCallSocketHandlers = (
       cancelOutgoing();
       return;
     }
+    const accepting = call.status === "ringing" && call.direction === "incoming" &&
+      call.callId && callRecoveryService.hasCredentials(call.callId);
     finish("ended");
     if (call.callId && socket.connected && call.signalingStatus === "connected" &&
-      (call.status === "connecting" || call.status === "connected")) {
+      (accepting || call.status === "connecting" || call.status === "connected")) {
       socket.emit("call:end", { callId: call.callId });
     }
   };
@@ -303,12 +341,20 @@ export const registerCallSocketHandlers = (
   socket.on("call:participant-disconnected", recovery.onPeerDisconnected);
   socket.on("call:participant-reconnected", recovery.onPeerReconnected);
   socket.on("disconnect", (reason) => {
-    const call = getCall();
+    let call = getCall();
     if (reason === "io client disconnect" || reason === "io server disconnect") {
       disposeCall();
       return;
     }
     if (!isActive(call.status)) return;
+    // Acceptance may have committed even if this tab missed confirmation.
+    if (call.status === "ringing" && call.direction === "incoming" && call.callId &&
+      callRecoveryService.hasCredentials(call.callId)) {
+      clearTimeout(initiationTimer);
+      initiationTimer = undefined;
+      update({ status: "connecting", isRequestingMedia: false });
+      call = getCall();
+    }
     if (call.callId && canRecoverCall(call)) {
       recovery.preserve(call.callId);
       return;
@@ -320,6 +366,8 @@ export const registerCallSocketHandlers = (
     disposeCall,
     endCall,
     cancelOutgoing,
+    rejectIncoming,
+    sendAcceptance,
     sendInitiation,
     failInitiation,
     simulateIceRestart: media.simulateIceRestart,

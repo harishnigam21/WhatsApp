@@ -31,8 +31,8 @@ export type EndCallResponse =
       "participant_still_connected" | "recovery_period_expired" };
 
 export type CallParticipantAvailability =
-  | { status: "connected"; disconnectedAt: null; recoveryDeadline: null }
-  | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string };
+  | { status: "connected"; disconnectedAt: null; recoveryDeadline: null; remainingMs: null }
+  | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string; remainingMs: number };
 
 export type RecoverCallResponse =
   | {
@@ -53,6 +53,7 @@ export type RecoverCallResponse =
         | "invalid_recovery_token"
         | "participant_still_connected"
         | "recovery_period_expired"
+        | "rate_limited"
         | "internal_error";
     };
 
@@ -66,6 +67,7 @@ export interface CallParticipantDisconnectedEvent extends CallParticipantEvent {
   disconnectedAt: string;
   recoveryDeadline: string;
   gracePeriod: number;
+  remainingMs: number;
 }
 
 export interface CallParticipantReconnectedEvent extends CallParticipantEvent {
@@ -110,4 +112,5 @@ export interface CallSession {
 export interface CallParticipantRecovery {
   tokenHash: string;
   disconnectedAt: Date | null;
+  disconnectExpiresAt?: number;
 }

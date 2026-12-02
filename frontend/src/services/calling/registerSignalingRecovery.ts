@@ -6,12 +6,13 @@ import { canRecoverCall } from "./canRecoverCall";
 type Participant = "caller" | "receiver";
 type Availability =
   | { status: "connected"; disconnectedAt: null; recoveryDeadline: null }
-  | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string };
+  | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string; remainingMs: number };
 type RecoverResponse =
   | {
       success: true;
       callId: string;
       participant: Participant;
+      acceptedAt: string;
       otherParticipant: Availability;
     }
   | { success: false; reason: string };
@@ -67,11 +68,10 @@ export const registerSignalingRecovery = (
     });
     if (availability.status === "connected") return;
 
-    const deadline = Date.parse(availability.recoveryDeadline);
-    const delay = Number.isFinite(deadline)
+    const delay = Number.isFinite(availability.remainingMs)
       ? Math.min(
           LOCAL_RECOVERY_WINDOW,
-          Math.max(0, deadline - Date.now() + REMOTE_DEADLINE_ALLOWANCE),
+          Math.max(0, availability.remainingMs) + REMOTE_DEADLINE_ALLOWANCE,
         )
       : LOCAL_RECOVERY_WINDOW;
     const timer = setTimeout(() => {
@@ -91,7 +91,7 @@ export const registerSignalingRecovery = (
     const credentials = callRecoveryService.getCredentials();
     if (!credentials || credentials.callId !== current.callId) return;
 
-    if (Date.now() >= current.deadline || current.attempts >= MAX_ATTEMPTS) {
+    if (performance.now() >= current.deadline || current.attempts >= MAX_ATTEMPTS) {
       fail(current.callId, "signaling_recovery_exhausted", true);
       return;
     }
@@ -118,13 +118,14 @@ export const registerSignalingRecovery = (
         ) return;
         pending = null;
 
-        if (Date.now() >= current.deadline) {
+        if (performance.now() >= current.deadline) {
           fail(current.callId, "signaling_recovery_deadline_expired", true);
           return;
         }
 
         // The server may still be detecting the previous socket's disconnect.
-        if (error || !response || (!response.success && response.reason === "participant_still_connected")) {
+        if (error || !response || (!response.success &&
+          ["participant_still_connected", "rate_limited"].includes(response.reason))) {
           if (current.attempts >= MAX_ATTEMPTS) {
             fail(current.callId, "signaling_recovery_exhausted", true);
             return;
@@ -149,7 +150,11 @@ export const registerSignalingRecovery = (
 
         clearLocal();
         applyPeer(current.callId, response.otherParticipant);
-        update({ signalingStatus: "connected", recoveryFailure: null });
+        update({
+          signalingStatus: "connected",
+          recoveryFailure: null,
+          acceptedAt: getCall().acceptedAt ?? response.acceptedAt,
+        });
         console.info("Call signaling recovered", {
           callId: current.callId,
           remoteStatus: response.otherParticipant.status,
@@ -168,7 +173,7 @@ export const registerSignalingRecovery = (
     if (window?.callId === callId) return;
 
     clearLocal();
-    const deadline = Date.now() + LOCAL_RECOVERY_WINDOW;
+    const deadline = performance.now() + LOCAL_RECOVERY_WINDOW;
     const deadlineTimer = setTimeout(() => {
       if (window?.deadlineTimer !== deadlineTimer || getCall().callId !== callId) return;
       fail(callId, "signaling_recovery_deadline_expired", true);
@@ -195,12 +200,14 @@ export const registerSignalingRecovery = (
     participant: Participant;
     disconnectedAt: string;
     recoveryDeadline: string;
+    remainingMs: number;
   }) => {
     if (!isCurrentPeer(event.callId, event.participant)) return;
     applyPeer(event.callId, {
       status: "disconnected",
       disconnectedAt: event.disconnectedAt,
       recoveryDeadline: event.recoveryDeadline,
+      remainingMs: event.remainingMs,
     });
   };
 

@@ -40,6 +40,7 @@ import { toggleMute } from "./callActions";
 import { setMuted } from "./slices/CallSlice";
 import { webRTCService } from "@/services/webrtc/WebRTCService";
 import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
+import { createAcceptanceCredential } from "@/services/calling/CallRecoveryService";
 
 export let socket: Socket | null = null;
 let callHandlers: ReturnType<typeof registerCallSocketHandlers> | undefined;
@@ -284,12 +285,15 @@ export const socketMiddleware: Middleware =
       callHandlers?.cancelOutgoing();
       return next(action);
     }
+    if (rejectCall.match(action)) {
+      callHandlers?.rejectIncoming();
+      return next(action);
+    }
 
     //call actions
     const isCallAction =
       initiateCall.match(action) ||
-      acceptCall.match(action) ||
-      rejectCall.match(action);
+      acceptCall.match(action);
     if (isCallAction) {
       if (!socket?.connected) {
         toast.error("Socket is not connected");
@@ -401,18 +405,10 @@ export const socketMiddleware: Middleware =
         void (async () => {
           try {
             await webRTCService.initializeLocalStream();
-
             if (!isCurrentAcceptance()) return;
-
-            store.dispatch(
-              setCall({
-                isRequestingMedia: false,
-              }),
-            );
-
-            currentSocket.emit("call:accept", {
-              callId,
-            });
+            const { token, recoveryTokenHash } = await createAcceptanceCredential();
+            if (!isCurrentAcceptance()) return;
+            callHandlers?.sendAcceptance(callId, token, recoveryTokenHash);
           } catch (error) {
             if (!isCurrentAcceptance()) return;
 
@@ -432,15 +428,6 @@ export const socketMiddleware: Middleware =
         })();
 
         return next(action);
-      }
-
-      // Reject incoming call
-      if (
-        rejectCall.match(action) &&
-        status === "ringing" &&
-        direction === "incoming"
-      ) {
-        socket.emit("call:reject", { callId });
       }
 
       return next(action);

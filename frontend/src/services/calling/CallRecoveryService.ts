@@ -3,6 +3,15 @@ interface CallRecoveryCredentials {
   token: string;
 }
 
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export const createAcceptanceCredential = async () => {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return { token, recoveryTokenHash: hex(new Uint8Array(digest)) };
+};
+
 class CallRecoveryService {
   private credentials: CallRecoveryCredentials | null = null;
 

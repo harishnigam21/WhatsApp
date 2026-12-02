@@ -1,5 +1,5 @@
 import express from "express";
-import http from "http";
+import http, { type IncomingMessage, type ServerResponse } from "http";
 import cors from "cors";
 import connectDB from "./DB/DBConnection";
 import Auth from "./routes/Auth";
@@ -21,6 +21,7 @@ import { onOnlineChangeStatus } from "./socket/services/onOnlineChangeStatus";
 import { socketLogs } from "./socket/services/socketLogs";
 import { verifyUser } from "./socket/services/verifyUser";
 import { userSocketIds } from "./socket/services/userSocketIds";
+import { createSocketPolicy } from "./socket/services/socketPolicy";
 import {
   handleCallSocketDisconnect,
   registerCallHandlers,
@@ -32,11 +33,17 @@ const server = http.createServer(app);
 const PORT = envList.PORT || 5004;
 
 //socket setup
+const socketPolicy = createSocketPolicy(process.env);
 export const io = new Server(server, {
-  cors: { origin: process.env.FRONTEND_HOST, credentials: true },
+  cors: { origin: socketPolicy.origins, credentials: true },
   pingInterval: 25000,
   pingTimeout: 120000,
-  maxHttpBufferSize: 200 * 1024 * 1024,
+  maxHttpBufferSize: socketPolicy.maxHttpBufferSize,
+});
+// Engine.IO middleware runs on polling requests and direct or upgraded WebSockets.
+io.engine.use((request: IncomingMessage, _response: ServerResponse, next: (error?: Error) => void) => {
+  if (socketPolicy.permits(request)) next();
+  else next(new Error("Origin not allowed"));
 });
 export { userSocketIds };
 const pendingOfflineUpdates = new Map<string, Date>();

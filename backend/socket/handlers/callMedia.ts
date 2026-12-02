@@ -6,6 +6,7 @@ import type {
   CallSession,
 } from "../../types/call.types";
 import { getCallSession } from "../services/callSessionManager";
+import { checkCallRate, type CheckCallRate, type CallRateCategory } from "../services/callRateLimiter";
 
 type MediaError =
   | "invalid_payload"
@@ -13,11 +14,12 @@ type MediaError =
   | "signaling_unavailable"
   | "stale_generation"
   | "generation_conflict"
+  | "rate_limited"
   | "candidate_limit";
 type Acknowledge = (result: { success: true } | { success: false; reason: MediaError }) => void;
 const MAX_CANDIDATES = 128;
 
-export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
+export const registerCallMediaHandlers = (io: Server, socket: Socket, limit: CheckCallRate = checkCallRate) => {
   const getBinding = (callId: string) => {
     const session = getCallSession(callId);
     if (!session || session.status !== "accepted" || !session.receiverSocketId) return;
@@ -41,10 +43,16 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
 
   const register = <T extends CallMediaReference>(
     name: string,
+    category: CallRateCategory,
     handle: (payload: T, binding: { session: CallSession; role: CallParticipant; peerId: string }) => MediaError | void,
   ) => {
     socket.on(name, (payload: T, ack?: Acknowledge) => {
       const reply = typeof ack === "function" ? ack : undefined;
+      const userId = socket.data.userId;
+      if (typeof userId !== "string" || !limit(userId, category)) {
+        reply?.({ success: false, reason: typeof userId === "string" ? "rate_limited" : "unauthorized" });
+        return;
+      }
       if (!payload || typeof payload.callId !== "string" ||
         !Number.isSafeInteger(payload.generation) || payload.generation < 0) {
         reply?.({ success: false, reason: "invalid_payload" });
@@ -59,7 +67,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
   };
 
   register<CallMediaReference & { offer: { type: "offer"; sdp: string } }>(
-    "call:offer", ({ callId, generation, offer }, { session, role, peerId }) => {
+    "call:offer", "sdp", ({ callId, generation, offer }, { session, role, peerId }) => {
       if (role !== "caller") return "unauthorized";
       if (!generation || offer?.type !== "offer" || typeof offer.sdp !== "string" ||
         !offer.sdp.length || offer.sdp.length > 65_536) return "invalid_payload";
@@ -81,7 +89,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
   );
 
   register<CallMediaReference & { answer: { type: "answer"; sdp: string } }>(
-    "call:answer", ({ callId, generation, answer }, { session, role, peerId }) => {
+    "call:answer", "sdp", ({ callId, generation, answer }, { session, role, peerId }) => {
       if (role !== "receiver") return "unauthorized";
       if (answer?.type !== "answer" || typeof answer.sdp !== "string" ||
         !answer.sdp.length || answer.sdp.length > 65_536) return "invalid_payload";
@@ -99,7 +107,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
   );
 
   register<CallMediaReference & { candidate: CallMediaCandidate }>(
-    "call:ice-candidate", ({ callId, generation, candidate }, { session, role, peerId }) => {
+    "call:ice-candidate", "ice", ({ callId, generation, candidate }, { session, role, peerId }) => {
       if (typeof candidate?.candidate !== "string" || candidate.candidate.length > 2_048 ||
         (candidate.sdpMid != null && (typeof candidate.sdpMid !== "string" || candidate.sdpMid.length > 128)) ||
         (candidate.sdpMLineIndex != null && (!Number.isInteger(candidate.sdpMLineIndex) ||
@@ -128,7 +136,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
   );
 
   register<CallMediaReference & { requestId: number }>(
-    "call:request-media-recovery", ({ callId, generation, requestId }, { session, role, peerId }) => {
+    "call:request-media-recovery", "restart", ({ callId, generation, requestId }, { session, role, peerId }) => {
       if (role !== "receiver") return "unauthorized";
       if (!Number.isSafeInteger(requestId) || requestId < 1) return "invalid_payload";
       if (generation !== (session.mediaNegotiation?.generation ?? 0)) return "stale_generation";
@@ -136,7 +144,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket) => {
     },
   );
 
-  register<CallMediaReference>("call:sync-media", ({ callId }, { session, role }) => {
+  register<CallMediaReference>("call:sync-media", "replay", ({ callId }, { session, role }) => {
     const current = session.mediaNegotiation;
     if (!current) return;
 

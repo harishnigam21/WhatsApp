@@ -264,7 +264,8 @@ export const registerWebRTCHandlers = (
         if (!error && ack?.success) {
           delivery.acknowledged = true;
           kick(current);
-        } else if (!error && ack?.success === false && ack.reason !== "signaling_unavailable") {
+        } else if (!error && ack?.success === false &&
+          ack.reason !== "signaling_unavailable" && ack.reason !== "rate_limited") {
           // A newer offer may already be on its way to this receiver.
           delivery.attempts = MAX_DELIVERIES;
           update({ mediaRecoveryFailure: ack.reason });

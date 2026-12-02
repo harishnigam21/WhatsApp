@@ -49,7 +49,7 @@ export const startParticipantDisconnectTimeout = (
     clearParticipantDisconnectTimeout(callId, participant);
 
     onTimeout();
-  }, Math.max(0, deadline - Date.now()));
+  }, Math.max(0, Math.ceil(deadline - performance.now())));
 
   participantTimeouts.set(participant, timeout);
 };
