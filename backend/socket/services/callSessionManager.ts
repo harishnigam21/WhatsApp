@@ -114,6 +114,7 @@ export const removeCallSession = (callId: string): void => {
   const session = activeCalls.get(callId);
 
   if (!session) return;
+  delete session.mediaNegotiation;
 
   if (userActiveCalls.get(session.callerId) === callId) {
     userActiveCalls.delete(session.callerId);

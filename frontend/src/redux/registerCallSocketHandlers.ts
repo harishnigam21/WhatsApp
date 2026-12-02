@@ -4,6 +4,7 @@ import { CallState, CallType, setCall, resetCall } from "./slices/CallSlice";
 import { callRecoveryService } from "@/services/calling/CallRecoveryService";
 import { canRecoverCall } from "@/services/calling/canRecoverCall";
 import { registerSignalingRecovery } from "@/services/calling/registerSignalingRecovery";
+import { registerPendingCallEnd } from "@/services/calling/registerPendingCallEnd";
 import { registerWebRTCHandlers } from "./registerWebRTCHandlers";
 
 interface CallSocketStore {
@@ -19,6 +20,8 @@ export const registerCallSocketHandlers = (
   store: CallSocketStore,
   userId: string,
 ) => {
+  const pendingEnd = registerPendingCallEnd(socket);
+  let initiationTimer: ReturnType<typeof setTimeout> | undefined;
   const getCall = () => (store.getState() as { call: CallState }).call;
   const update = (changes: Partial<CallState>) => store.dispatch(setCall(changes));
   const isCurrentCall = (callId: string) => {
@@ -27,6 +30,8 @@ export const registerCallSocketHandlers = (
   };
 
   const cleanup = () => {
+    clearTimeout(initiationTimer);
+    initiationTimer = undefined;
     recovery.clear();
     media.cleanup();
     callRecoveryService.clearCredentials();
@@ -36,10 +41,12 @@ export const registerCallSocketHandlers = (
     status: CallState["status"],
     changes: Partial<CallState> = {},
   ) => {
+    if (!isActive(getCall().status)) return;
     cleanup();
     update({
       status,
       endedAt: new Date().toISOString(),
+      initiationAttemptId: null,
       signalingStatus: "disconnected",
       remoteSignalingStatus: "unknown",
       remoteRecoveryDeadline: null,
@@ -48,42 +55,106 @@ export const registerCallSocketHandlers = (
       sdpSignalingState: "idle",
       mediaRecoveryStatus: "idle",
       isRequestingMedia: false,
+      isMuted: false,
       ...changes,
     });
   };
 
+  const endLocally = (status: "ended" | "failed", changes?: Partial<CallState>) => {
+    const call = getCall();
+    if (!call.callId || (call.status !== "connected" && call.status !== "connecting")) return;
+
+    const credentials = callRecoveryService.getCredentials();
+    const request = {
+      callId: call.callId,
+      boundSocketId: call.signalingStatus === "connected" ? socket.id : undefined,
+      token: credentials?.callId === call.callId ? credentials.token : undefined,
+    };
+    finish(status, changes);
+    pendingEnd.queue(request);
+  };
+
   const fail = (callId: string, reason: string, notifyServer: boolean) => {
     if (!isCurrentCall(callId)) return;
-    if (notifyServer && socket.connected) socket.emit("call:end", { callId });
     console.info("Call signaling recovery failed", { callId, reason });
-    finish("failed", { error: reason, recoveryFailure: reason });
+    const changes = { error: reason, recoveryFailure: reason };
+    if (notifyServer) endLocally("failed", changes);
+    else finish("failed", changes);
   };
 
   const media = registerWebRTCHandlers(socket, store, (callId, reason) => {
     if (!isCurrentCall(callId)) return;
     console.info("Call media failed", { callId, reason });
-    if (socket.connected) {
-      socket.emit("call:end", { callId });
-    }
-    finish("failed", { error: reason, mediaRecoveryStatus: "failed", mediaRecoveryFailure: reason });
+    endLocally("failed", { error: reason, mediaRecoveryFailure: reason });
   });
   const recovery = registerSignalingRecovery(
     socket, getCall, update, fail, media.onSignalingReady,
   );
 
+  const isInitiating = (attemptId?: string) => {
+    const call = getCall();
+    return !!attemptId && call.status === "initiating" && call.initiationAttemptId === attemptId;
+  };
+
+  const failInitiation = (attemptId: string, error: string) => {
+    if (isInitiating(attemptId)) finish("failed", { error });
+  };
+
+  const sendInitiation = (attemptId: string, receiverId: string, type: CallType) => {
+    if (!isInitiating(attemptId) || !socket.connected) return;
+    pendingEnd.flush();
+    const send = () => {
+      if (!isInitiating(attemptId) || !socket.connected) return;
+      // Let the previous hang-up release the server's busy entry first.
+      if (pendingEnd.hasPending()) {
+        initiationTimer = setTimeout(send, 100);
+        return;
+      }
+      initiationTimer = setTimeout(() => {
+        if (!isInitiating(attemptId)) return;
+        failInitiation(attemptId, "Call initiation timed out");
+        if (socket.connected) socket.emit("call:cancel", { attemptId });
+      }, 8_000);
+      socket.emit("call:initiate", { attemptId, receiverId, type });
+    };
+    send();
+  };
+
+  const cancelOutgoing = () => {
+    const call = getCall();
+    if (call.direction !== "outgoing" ||
+      (call.status !== "initiating" && call.status !== "ringing")) return;
+
+    finish("cancelled");
+    if (!socket.connected) return;
+    if (call.callId) socket.emit("call:cancel", { callId: call.callId });
+    else if (call.initiationAttemptId) {
+      socket.emit("call:cancel", { attemptId: call.initiationAttemptId });
+    }
+  };
+
   socket.on("call:initiated", (data: {
     callId: string;
+    attemptId?: string;
     receiverId: string;
     type: CallType;
     status: "ringing";
     recoveryToken: string;
   }) => {
     const call = getCall();
-    if (call.status !== "initiating" || call.receiverId !== data.receiverId) return;
+    if (!isInitiating(data.attemptId) || call.receiverId !== data.receiverId) {
+      if (data.attemptId && call.callId !== data.callId && socket.connected) {
+        socket.emit("call:cancel", { attemptId: data.attemptId });
+      }
+      return;
+    }
 
+    clearTimeout(initiationTimer);
+    initiationTimer = undefined;
     callRecoveryService.setCredentials(data.callId, data.recoveryToken);
     update({
       callId: data.callId,
+      initiationAttemptId: null,
       callerId: userId,
       receiverId: data.receiverId,
       type: data.type,
@@ -100,6 +171,7 @@ export const registerCallSocketHandlers = (
     createdAt: string;
   }) => {
     const call = getCall();
+    if ((store.getState() as { user?: { loginStatus: string } }).user?.loginStatus === "unauthenticated") return;
     if (call.callId === data.callId) return;
     // An incoming call can win while outgoing initiation is waiting for the mic.
     if (isActive(call.status) && call.status !== "initiating") return;
@@ -150,20 +222,17 @@ export const registerCallSocketHandlers = (
   for (const event of ["call:answered-elsewhere", "call:rejected-elsewhere"]) {
     socket.on(event, ({ callId }: { callId: string }) => {
       if (!isCurrentCall(callId) || getCall().status !== "ringing") return;
-      cleanup();
-      store.dispatch(resetCall());
+      finish(event === "call:rejected-elsewhere" ? "rejected" : "ended");
     });
   }
 
-  socket.on("call:rejected", (data: { callId: string; rejectedAt: string }) => {
-    if (isCurrentCall(data.callId)) finish("rejected", { endedAt: data.rejectedAt });
+  socket.on("call:rejected", (data: { callId: string }) => {
+    if (isCurrentCall(data.callId)) finish("rejected");
   });
 
   for (const event of ["call:cancelled", "call:cancelled-confirmed"]) {
-    socket.on(event, (data: { callId: string; cancelledAt?: string }) => {
-      if (isCurrentCall(data.callId)) {
-        finish("cancelled", { endedAt: data.cancelledAt ?? new Date().toISOString() });
-      }
+    socket.on(event, (data: { callId: string }) => {
+      if (isCurrentCall(data.callId)) finish("cancelled");
     });
   }
 
@@ -173,52 +242,61 @@ export const registerCallSocketHandlers = (
     });
   }
 
-  socket.on("call:unavailable", (data: { callId?: string; receiverId: string }) => {
+  socket.on("call:unavailable", (data: { callId?: string; receiverId: string; attemptId?: string }) => {
     const call = getCall();
     if (data.callId ? isCurrentCall(data.callId) :
-      call.status === "initiating" && call.receiverId === data.receiverId) {
+      isInitiating(data.attemptId) && call.receiverId === data.receiverId) {
       finish("unavailable");
     }
   });
 
-  socket.on("call:ended", (data: { callId: string; endedAt: string }) => {
-    if (isCurrentCall(data.callId)) finish("ended", { endedAt: data.endedAt });
+  socket.on("call:ended", (data: { callId: string }) => {
+    pendingEnd.remove(data.callId);
+    if (isCurrentCall(data.callId)) finish("ended");
   });
 
-  socket.on("call:failed", (data: { reason: string }) => {
-    if (getCall().status === "initiating") {
+  socket.on("call:failed", (data: { reason: string; attemptId?: string; callId?: string }) => {
+    if (isInitiating(data.attemptId)) {
       finish(data.reason === "busy" ? "busy" : "failed", { error: data.reason });
-    } else if (isActive(getCall().status)) {
-      update({ error: data.reason });
+    } else if (data.callId && isCurrentCall(data.callId) && getCall().status === "ringing") {
+      finish("failed", { error: data.reason });
     }
   });
 
-  socket.on("call:error", (data: { message: string }) => {
-    if (getCall().status === "initiating") finish("failed", { error: data.message });
-    else if (isActive(getCall().status)) update({ error: data.message });
+  socket.on("call:error", (data: { message: string; attemptId?: string; callId?: string }) => {
+    if (isInitiating(data.attemptId) || (data.callId && isCurrentCall(data.callId) &&
+      getCall().status === "ringing")) finish("failed", { error: data.message });
   });
 
   const disposeCall = () => {
+    pendingEnd.clear();
     const call = getCall();
     if (!isActive(call.status)) return;
+    if (call.direction === "outgoing" &&
+      (call.status === "initiating" || call.status === "ringing")) {
+      cancelOutgoing();
+      return;
+    }
+    finish("ended");
     if (call.callId && socket.connected && call.signalingStatus === "connected" &&
       (call.status === "connecting" || call.status === "connected")) {
       socket.emit("call:end", { callId: call.callId });
     }
-    finish("ended");
   };
 
-  socket.on("connect", recovery.recover);
+  socket.on("connect", () => {
+    pendingEnd.flush();
+    recovery.recover();
+  });
   socket.on("call:participant-disconnected", recovery.onPeerDisconnected);
   socket.on("call:participant-reconnected", recovery.onPeerReconnected);
   socket.on("disconnect", (reason) => {
     const call = getCall();
-    if (!isActive(call.status)) return;
-
     if (reason === "io client disconnect" || reason === "io server disconnect") {
       disposeCall();
       return;
     }
+    if (!isActive(call.status)) return;
     if (call.callId && canRecoverCall(call)) {
       recovery.preserve(call.callId);
       return;
@@ -226,5 +304,12 @@ export const registerCallSocketHandlers = (
     finish("ended", { error: "Socket connection lost" });
   });
 
-  return { disposeCall, simulateIceRestart: media.simulateIceRestart };
+  return {
+    disposeCall,
+    endCall: () => endLocally("ended"),
+    cancelOutgoing,
+    sendInitiation,
+    failInitiation,
+    simulateIceRestart: media.simulateIceRestart,
+  };
 };

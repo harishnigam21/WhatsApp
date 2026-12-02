@@ -25,6 +25,11 @@ export interface RecoverCallPayload {
   recoveryToken: string;
 }
 
+export type EndCallResponse =
+  | { success: true; outcome: "ended" | "already_ended" }
+  | { success: false; reason: "invalid_payload" | "unauthorized" | "call_not_accepted" |
+      "participant_still_connected" | "recovery_period_expired" };
+
 export type CallParticipantAvailability =
   | { status: "connected"; disconnectedAt: null; recoveryDeadline: null }
   | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string };
@@ -83,6 +88,7 @@ export interface CallSession {
   receiverId: string;
 
   callerSocketId: string;
+  initiationAttemptId?: string;
 
   // All devices currently receiving the incoming call
   receiverSocketIds: Set<string>;

@@ -111,14 +111,22 @@ export const registerWebRTCHandlers = (
   };
 
   const cleanup = () => {
-    if (session) clearInterval(session.timer);
+    const current = session;
     session = undefined;
+    if (current) {
+      clearInterval(current.timer);
+      current.incoming.clear();
+      current.exchange?.candidates.clear();
+      current.exchange = undefined;
+      current.offer = undefined;
+      current.pc = undefined;
+      current.recovery = undefined;
+    }
     webRTCService.cleanup();
   };
 
   const fail = (current: Session, reason: string) => {
     if (!isCurrent(current)) return;
-    update({ mediaRecoveryStatus: "failed", mediaRecoveryFailure: reason });
     onFailure(current.callId, reason);
   };
 

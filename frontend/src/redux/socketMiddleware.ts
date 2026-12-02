@@ -186,6 +186,7 @@ export const socketMiddleware: Middleware =
         });
         socket.on("connect_error", (error) => {
           console.error("Socket connection error:", error.message);
+          if (!socket?.active) callHandlers?.disposeCall();
           if (error.message === "Unauthorized") {
             store.dispatch(setConnectionStatus(false));
             store.dispatch(setLoginStatus("unauthenticated"));
@@ -275,13 +276,20 @@ export const socketMiddleware: Middleware =
       return next(action);
     }
 
+    if (endCall.match(action)) {
+      callHandlers?.endCall();
+      return next(action);
+    }
+    if (cancelCall.match(action)) {
+      callHandlers?.cancelOutgoing();
+      return next(action);
+    }
+
     //call actions
     const isCallAction =
       initiateCall.match(action) ||
       acceptCall.match(action) ||
-      rejectCall.match(action) ||
-      cancelCall.match(action) ||
-      endCall.match(action);
+      rejectCall.match(action);
     if (isCallAction) {
       if (!socket?.connected) {
         toast.error("Socket is not connected");
@@ -313,12 +321,20 @@ export const socketMiddleware: Middleware =
         }
 
         const currentSocket = socket;
+        const currentHandlers = callHandlers;
+        const attemptId = crypto.randomUUID();
+        const isCurrentAttempt = () => {
+          const { call: latestCall } = store.getState() as { call: CallState };
+          return socket === currentSocket && latestCall.status === "initiating" &&
+            latestCall.initiationAttemptId === attemptId;
+        };
 
         store.dispatch(resetCall());
 
         store.dispatch(
           setCall({
             receiverId,
+            initiationAttemptId: attemptId,
             type,
             direction: "outgoing",
             status: "initiating",
@@ -331,18 +347,7 @@ export const socketMiddleware: Middleware =
           try {
             await webRTCService.initializeLocalStream();
 
-            const { call: latestCall } = store.getState() as {
-              call: CallState;
-            };
-
-            if (
-              socket !== currentSocket ||
-              !currentSocket?.connected ||
-              latestCall.status !== "initiating" ||
-              latestCall.receiverId !== receiverId
-            ) {
-              return;
-            }
+            if (!isCurrentAttempt() || !currentSocket.connected) return;
 
             store.dispatch(
               setCall({
@@ -350,34 +355,12 @@ export const socketMiddleware: Middleware =
               }),
             );
 
-            currentSocket.emit("call:initiate", {
-              receiverId,
-              type,
-            });
+            currentHandlers?.sendInitiation(attemptId, receiverId, type);
           } catch (error) {
-            const { call: latestCall } = store.getState() as {
-              call: CallState;
-            };
-
-            if (
-              latestCall.status !== "initiating" ||
-              latestCall.receiverId !== receiverId
-            ) {
-              return;
-            }
+            if (!isCurrentAttempt()) return;
 
             const message = getMediaErrorMessage(error);
-
-            webRTCService.cleanup();
-
-            store.dispatch(
-              setCall({
-                status: "failed",
-                isRequestingMedia: false,
-                error: message,
-              }),
-            );
-
+            currentHandlers?.failInitiation(attemptId, message);
             toast.error(message);
           }
         })();
@@ -401,6 +384,12 @@ export const socketMiddleware: Middleware =
         }
 
         const currentSocket = socket;
+        const socketId = socket.id;
+        const isCurrentAcceptance = () => {
+          const { call: latestCall } = store.getState() as { call: CallState };
+          return socket === currentSocket && currentSocket.connected && currentSocket.id === socketId &&
+            latestCall.callId === callId && latestCall.status === "ringing" && latestCall.isRequestingMedia;
+        };
 
         store.dispatch(
           setCall({
@@ -413,18 +402,7 @@ export const socketMiddleware: Middleware =
           try {
             await webRTCService.initializeLocalStream();
 
-            const { call: latestCall } = store.getState() as {
-              call: CallState;
-            };
-
-            if (
-              socket !== currentSocket ||
-              !currentSocket?.connected ||
-              latestCall.callId !== callId ||
-              latestCall.status !== "ringing"
-            ) {
-              return;
-            }
+            if (!isCurrentAcceptance()) return;
 
             store.dispatch(
               setCall({
@@ -436,16 +414,7 @@ export const socketMiddleware: Middleware =
               callId,
             });
           } catch (error) {
-            const { call: latestCall } = store.getState() as {
-              call: CallState;
-            };
-
-            if (
-              latestCall.callId !== callId ||
-              latestCall.status !== "ringing"
-            ) {
-              return;
-            }
+            if (!isCurrentAcceptance()) return;
 
             const message = getMediaErrorMessage(error);
 
@@ -472,23 +441,6 @@ export const socketMiddleware: Middleware =
         direction === "incoming"
       ) {
         socket.emit("call:reject", { callId });
-      }
-
-      // Cancel outgoing call
-      if (
-        cancelCall.match(action) &&
-        status === "ringing" &&
-        direction === "outgoing"
-      ) {
-        socket.emit("call:cancel", { callId });
-      }
-
-      // End accepted call
-      if (
-        endCall.match(action) &&
-        ["connecting", "connected"].includes(status)
-      ) {
-        socket.emit("call:end", { callId });
       }
 
       return next(action);

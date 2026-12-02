@@ -39,7 +39,7 @@ export default function CallTestPanel({ receiverId }: Props) {
     >
       {call.connectedAt && (
         <p className="text-sm">
-          Duration:{" "}
+          Established call duration:{" "}
           <CallDuration connectedAt={call.connectedAt} endedAt={call.endedAt} />
         </p>
       )}
@@ -125,7 +125,7 @@ export default function CallTestPanel({ receiverId }: Props) {
         )}
 
         {/* Outgoing call */}
-        {call.status === "ringing" && call.direction === "outgoing" && (
+        {["initiating", "ringing"].includes(call.status) && call.direction === "outgoing" && (
           <button
             className="rounded-md bg-red-600 px-3 py-2"
             onClick={() => dispatch(cancelCall())}

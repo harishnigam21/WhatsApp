@@ -9,14 +9,13 @@ interface Props {
 
 const calculateDuration = (
   connectedAt: string | null,
-  endedAt?: string | null,
+  end: number,
 ): number => {
   if (!connectedAt) return 0;
 
   const start = new Date(connectedAt).getTime();
 
-  const end = endedAt ? new Date(endedAt).getTime() : Date.now();
-
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
   return Math.max(0, Math.floor((end - start) / 1000));
 };
 
@@ -33,23 +32,16 @@ const formatDuration = (seconds: number): string => {
 };
 
 export default function CallDuration({ connectedAt, endedAt }: Props) {
-  const [duration, setDuration] = useState(() =>
-    calculateDuration(connectedAt, endedAt),
-  );
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    const updateDuration = () => {
-      setDuration(calculateDuration(connectedAt, endedAt));
-    };
-
-    updateDuration();
-
     if (!connectedAt || endedAt) return;
 
-    const interval = setInterval(updateDuration, 1000);
+    const interval = setInterval(() => setNow(Date.now()), 1000);
 
     return () => clearInterval(interval);
   }, [connectedAt, endedAt]);
 
+  const duration = calculateDuration(connectedAt, endedAt ? Date.parse(endedAt) : now);
   return <span className="tabular-nums">{formatDuration(duration)}</span>;
 }

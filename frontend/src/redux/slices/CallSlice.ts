@@ -20,6 +20,7 @@ export type CallStatus =
 
 export interface CallState {
   callId: string | null;
+  initiationAttemptId: string | null;
   callerId: string | null;
   receiverId: string | null;
 
@@ -43,7 +44,7 @@ export interface CallState {
   iceConnectionState: RTCIceConnectionState | "idle";
   sdpSignalingState: RTCSignalingState | "idle";
   negotiationGeneration: number;
-  mediaRecoveryStatus: "idle" | "passive" | "waiting_for_signaling" | "restarting" | "failed";
+  mediaRecoveryStatus: "idle" | "passive" | "waiting_for_signaling" | "restarting";
   iceRestartAttempts: number;
   mediaRecoveryFailure: string | null;
   recoveryAttempt: number;
@@ -54,6 +55,7 @@ export type CallSignalingStatus = "connected" | "reconnecting" | "disconnected";
 
 const initialState: CallState = {
   callId: null,
+  initiationAttemptId: null,
   callerId: null,
   receiverId: null,
 
