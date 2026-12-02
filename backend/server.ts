@@ -20,6 +20,7 @@ import { markSeen } from "./socket/handlers/markSeen";
 import { onOnlineChangeStatus } from "./socket/services/onOnlineChangeStatus";
 import { socketLogs } from "./socket/services/socketLogs";
 import { verifyUser } from "./socket/services/verifyUser";
+import { userSocketIds } from "./socket/services/userSocketIds";
 import {
   handleCallSocketDisconnect,
   registerCallHandlers,
@@ -37,8 +38,8 @@ export const io = new Server(server, {
   pingTimeout: 120000,
   maxHttpBufferSize: 200 * 1024 * 1024,
 });
-//currently Online Users
-export const userSocketIds = new Map<string, Set<string>>();
+export { userSocketIds };
+const pendingOfflineUpdates = new Map<string, Date>();
 
 //verify user
 verifyUser(io);
@@ -47,7 +48,7 @@ verifyUser(io);
 socketLogs(io);
 
 //socket connection handler
-io.on("connection", async (socket) => {
+io.on("connection", (socket) => {
   const userId = socket.data.userId as string;
   if (!userId) return;
   console.log("User Connected", userId);
@@ -55,14 +56,7 @@ io.on("connection", async (socket) => {
     userSocketIds.set(userId, new Set());
   }
   userSocketIds.get(userId)!.add(socket.id);
-
-  //on user become online, let we change the status of messages
-  await onOnlineChangeStatus(userId, io);
-
-  //emit online user to all connected users
-  io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
-  //TODO:later filter from their official contact list and send this event only to their contact
-  io.emit("joinedUser", { userId });
+  pendingOfflineUpdates.delete(userId);
   //sendMessage
   sendMessage(io, socket);
   // mark seen all``
@@ -76,38 +70,52 @@ io.on("connection", async (socket) => {
   //on disconnect
   socket.on("disconnect", async (reason) => {
     const newDate = new Date();
-    try {
-      // disconnect call
-      handleCallSocketDisconnect(io, socket);
-      // Remove only the disconnected socket
-      const userSockets = userSocketIds.get(userId);
+    const userSockets = userSocketIds.get(userId);
+    if (!userSockets?.delete(socket.id)) return;
 
-      userSockets?.delete(socket.id);
-
-      // User is offline only when no sockets remain
-      const isOffline = !userSockets || userSockets.size === 0;
-
-      if (isOffline) {
-        userSocketIds.delete(userId);
-
-        await User.findByIdAndUpdate(userId, {
-          $set: { lastSeen: newDate },
-        });
-
-        io.emit("getOfflineUser", { userId, lastSeen: newDate });
-      }
-
-      io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
-
-      console.log("User Disconnected", {
-        userId,
-        socketId: socket.id,
-        reason,
-        time: newDate.toISOString(),
-      });
-    } catch (error) {
-      console.error("Disconnect handling failed:", error);
+    const isOffline = userSockets.size === 0;
+    if (isOffline) {
+      userSocketIds.delete(userId);
+      pendingOfflineUpdates.set(userId, newDate);
     }
+
+    try {
+      handleCallSocketDisconnect(io, socket);
+    } catch (error) {
+      console.error("Call disconnect handling failed:", error);
+    }
+    io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
+
+    if (isOffline) {
+      try {
+        await User.findByIdAndUpdate(userId, {
+          $max: { lastSeen: newDate },
+        });
+      } catch (error) {
+        console.error("Failed to persist last seen:", error);
+      } finally {
+        // A reconnect or a newer disconnect supersedes this update.
+        if (pendingOfflineUpdates.get(userId) === newDate) {
+          pendingOfflineUpdates.delete(userId);
+          if (!userSocketIds.has(userId)) {
+            io.emit("getOfflineUser", { userId, lastSeen: newDate });
+          }
+        }
+      }
+    }
+
+    console.log("User Disconnected", {
+      userId,
+      socketId: socket.id,
+      reason,
+      time: newDate.toISOString(),
+    });
+  });
+
+  io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
+  io.emit("joinedUser", { userId });
+  void onOnlineChangeStatus(userId, io).catch((error: unknown) => {
+    console.error("Message reconciliation failed:", error);
   });
 });
 

@@ -4,6 +4,7 @@ import { generateRecoveryToken } from "../../utils/callRecoveryToken";
 import { clearCallDisconnectTimeouts } from "./callDisconnectManager";
 
 const activeCalls = new Map<string, CallSession>();
+const ringingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
 // userId -> callId
 const userActiveCalls = new Map<string, string>();
@@ -87,7 +88,27 @@ export const getUserActiveCallId = (userId: string): string | undefined => {
   return userActiveCalls.get(userId);
 };
 
+export const clearCallTimeout = (callId: string): void => {
+  const timeout = ringingTimeouts.get(callId);
+  if (timeout === undefined) return;
+
+  clearTimeout(timeout);
+  ringingTimeouts.delete(callId);
+};
+
+export const startCallTimeout = (callId: string, onTimeout: () => void): void => {
+  clearCallTimeout(callId);
+  const timeout = setTimeout(() => {
+    if (ringingTimeouts.get(callId) !== timeout) return;
+
+    ringingTimeouts.delete(callId);
+    onTimeout();
+  }, 30_000);
+  ringingTimeouts.set(callId, timeout);
+};
+
 export const removeCallSession = (callId: string): void => {
+  clearCallTimeout(callId);
   clearCallDisconnectTimeouts(callId);
 
   const session = activeCalls.get(callId);

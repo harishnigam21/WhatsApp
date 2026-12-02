@@ -1,18 +1,27 @@
 import { Server, Socket } from "socket.io";
-import { userSocketIds } from "../../server"; // Adjust this import to your main server file
+import { userSocketIds } from "../services/userSocketIds";
 import {
+  clearCallTimeout,
   createCallSession,
   getCallSession,
   getUserActiveCallId,
   removeCallSession,
+  startCallTimeout,
 } from "../services/callSessionManager";
-import { CallSession } from "../../types/call.types";
+import type {
+  CallParticipant,
+  CallParticipantAvailability,
+  CallParticipantDisconnectedEvent,
+  CallParticipantReconnectedEvent,
+  CallSession,
+  RecoverCallPayload,
+  RecoverCallResponse,
+} from "../../types/call.types";
 import {
   generateRecoveryToken,
   verifyRecoveryToken,
 } from "../../utils/callRecoveryToken";
 import {
-  CallParticipant,
   clearParticipantDisconnectTimeout,
   getDisconnectGracePeriod,
   startParticipantDisconnectTimeout,
@@ -48,39 +57,21 @@ interface CallIceCandidatePayload {
     usernameFragment?: string | null;
   };
 }
-interface RecoverCallPayload {
-  callId: string;
-  recoveryToken: string;
-}
-type RecoverCallResponse =
-  | {
-      success: true;
-      callId: string;
-      participant: CallParticipant;
-      acceptedAt?: Date;
-      isOtherParticipantDisconnected: boolean;
-    }
-  | {
-      success: false;
-      reason:
-        | "invalid_payload"
-        | "call_not_found"
-        | "call_not_accepted"
-        | "unauthorized"
-        | "invalid_recovery_token"
-        | "participant_still_connected"
-        | "recovery_period_expired"
-        | "internal_error";
-    };
-const callTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+const getRecoveryDeadline = (disconnectedAt: Date): number =>
+  disconnectedAt.getTime() + getDisconnectGracePeriod();
 
-const clearCallTimeout = (callId: string) => {
-  const timer = callTimeouts.get(callId);
-
-  if (timer) {
-    clearTimeout(timer);
-    callTimeouts.delete(callId);
+const getParticipantAvailability = (
+  disconnectedAt: Date | null | undefined,
+): CallParticipantAvailability => {
+  if (!disconnectedAt) {
+    return { status: "connected", disconnectedAt: null, recoveryDeadline: null };
   }
+
+  return {
+    status: "disconnected",
+    disconnectedAt: disconnectedAt.toISOString(),
+    recoveryDeadline: new Date(getRecoveryDeadline(disconnectedAt)).toISOString(),
+  };
 };
 
 export const registerCallHandlers = (io: Server, socket: Socket) => {
@@ -126,12 +117,11 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
 
       const { session } = result;
 
-      const timer = setTimeout(() => {
+      startCallTimeout(session.callId, () => {
         const currentSession = getCallSession(session.callId);
 
         // Ignore if the call was already handled
         if (!currentSession || currentSession.status !== "ringing") {
-          callTimeouts.delete(session.callId);
           return;
         }
 
@@ -152,10 +142,8 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
           });
         }
 
-        callTimeouts.delete(session.callId);
         removeCallSession(session.callId);
-      }, 30_000);
-      callTimeouts.set(session.callId, timer);
+      });
 
       // Notify the caller that the call request was created
       socket.emit("call:initiated", {
@@ -714,7 +702,7 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
         }
 
         // 3. Only accepted calls can be recovered
-        if (session.status !== "accepted") {
+        if (session.status !== "accepted" || !session.acceptedAt) {
           acknowledge({
             success: false,
             reason: "call_not_accepted",
@@ -764,16 +752,22 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
             ? session.receiverRecovery
             : session.callerRecovery;
 
+        const otherParticipant = getParticipantAvailability(
+          otherRecovery?.disconnectedAt,
+        );
+        const response: RecoverCallResponse = {
+          success: true,
+          callId,
+          participant,
+          acceptedAt: session.acceptedAt.toISOString(),
+          isOtherParticipantDisconnected: otherParticipant.status === "disconnected",
+          otherParticipant,
+        };
+
         // 6. Handle duplicate recovery requests
         if (!recovery.disconnectedAt) {
           if (oldSocketId === socket.id) {
-            acknowledge({
-              success: true,
-              callId,
-              participant,
-              acceptedAt: session.acceptedAt,
-              isOtherParticipantDisconnected: !!otherRecovery?.disconnectedAt,
-            });
+            acknowledge(response);
             return;
           }
 
@@ -785,15 +779,15 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
         }
 
         // 7. Validate recovery deadline
-        const elapsed = Date.now() - recovery.disconnectedAt.getTime();
-
-        if (elapsed >= getDisconnectGracePeriod()) {
+        const recoveredAt = new Date();
+        if (recoveredAt.getTime() >= getRecoveryDeadline(recovery.disconnectedAt)) {
           acknowledge({
             success: false,
             reason: "recovery_period_expired",
           });
           return;
         }
+        const elapsed = recoveredAt.getTime() - recovery.disconnectedAt.getTime();
 
         // 8. Replace the disconnected socket ID
         if (participant === "caller") {
@@ -819,21 +813,17 @@ export const registerCallHandlers = (io: Server, socket: Socket) => {
             : session.callerSocketId;
 
         // 11. Confirm successful recovery
-        acknowledge({
-          success: true,
-          callId,
-          participant,
-          acceptedAt: session.acceptedAt,
-          isOtherParticipantDisconnected: !!otherRecovery?.disconnectedAt,
-        });
+        acknowledge(response);
 
         // 12. Notify the other participant
-        if (otherSocketId && !otherRecovery?.disconnectedAt) {
-          io.to(otherSocketId).emit("call:participant-reconnected", {
+        if (otherSocketId && otherParticipant.status === "connected") {
+          const event: CallParticipantReconnectedEvent = {
             callId,
             userId,
-            reconnectedAt: new Date(),
-          });
+            participant,
+            reconnectedAt: recoveredAt.toISOString(),
+          };
+          io.to(otherSocketId).emit("call:participant-reconnected", event);
         }
 
         console.log("Call recovered successfully:", {
@@ -971,17 +961,21 @@ const handleAcceptedCallDisconnect = (
   const callId = session.callId;
 
   const gracePeriod = getDisconnectGracePeriod();
+  const deadline = getRecoveryDeadline(disconnectedAt);
 
   if (otherSocketId) {
-    io.to(otherSocketId).emit("call:participant-disconnected", {
+    const event: CallParticipantDisconnectedEvent = {
       callId,
       userId: disconnectedUserId,
-      disconnectedAt,
+      participant,
+      disconnectedAt: disconnectedAt.toISOString(),
+      recoveryDeadline: new Date(deadline).toISOString(),
       gracePeriod,
-    });
+    };
+    io.to(otherSocketId).emit("call:participant-disconnected", event);
   }
 
-  startParticipantDisconnectTimeout(callId, participant, () => {
+  startParticipantDisconnectTimeout(callId, participant, deadline, () => {
     const currentSession = getCallSession(callId);
 
     if (!currentSession || currentSession.status !== "accepted") {

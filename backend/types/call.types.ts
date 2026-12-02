@@ -1,4 +1,52 @@
 export type CallType = "audio" | "video";
+export type CallParticipant = "caller" | "receiver";
+
+export interface RecoverCallPayload {
+  callId: string;
+  recoveryToken: string;
+}
+
+export type CallParticipantAvailability =
+  | { status: "connected"; disconnectedAt: null; recoveryDeadline: null }
+  | { status: "disconnected"; disconnectedAt: string; recoveryDeadline: string };
+
+export type RecoverCallResponse =
+  | {
+      success: true;
+      callId: string;
+      participant: CallParticipant;
+      acceptedAt: string;
+      isOtherParticipantDisconnected: boolean;
+      otherParticipant: CallParticipantAvailability;
+    }
+  | {
+      success: false;
+      reason:
+        | "invalid_payload"
+        | "call_not_found"
+        | "call_not_accepted"
+        | "unauthorized"
+        | "invalid_recovery_token"
+        | "participant_still_connected"
+        | "recovery_period_expired"
+        | "internal_error";
+    };
+
+interface CallParticipantEvent {
+  callId: string;
+  userId: string;
+  participant: CallParticipant;
+}
+
+export interface CallParticipantDisconnectedEvent extends CallParticipantEvent {
+  disconnectedAt: string;
+  recoveryDeadline: string;
+  gracePeriod: number;
+}
+
+export interface CallParticipantReconnectedEvent extends CallParticipantEvent {
+  reconnectedAt: string;
+}
 
 export type CallStatus =
   | "ringing"

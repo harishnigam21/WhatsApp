@@ -1,4 +1,4 @@
-export type CallParticipant = "caller" | "receiver";
+import type { CallParticipant } from "../../types/call.types";
 
 const DISCONNECT_GRACE_PERIOD = 20_000;
 
@@ -30,6 +30,7 @@ export const clearParticipantDisconnectTimeout = (
 export const startParticipantDisconnectTimeout = (
   callId: string,
   participant: CallParticipant,
+  deadline: number,
   onTimeout: () => void,
 ): void => {
   clearParticipantDisconnectTimeout(callId, participant);
@@ -43,10 +44,12 @@ export const startParticipantDisconnectTimeout = (
   }
 
   const timeout = setTimeout(() => {
+    if (disconnectTimeouts.get(callId)?.get(participant) !== timeout) return;
+
     clearParticipantDisconnectTimeout(callId, participant);
 
     onTimeout();
-  }, DISCONNECT_GRACE_PERIOD);
+  }, Math.max(0, deadline - Date.now()));
 
   participantTimeouts.set(participant, timeout);
 };

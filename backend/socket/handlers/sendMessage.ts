@@ -1,7 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import NotDelivered from "../../models/NotDelivered";
 import Message from "../../models/Message";
-import { userSocketIds } from "../../server";
+import { userSocketIds } from "../services/userSocketIds";
 import Conversation from "../../models/Conversation";
 
 export function sendMessage(io: Server, socket: Socket) {

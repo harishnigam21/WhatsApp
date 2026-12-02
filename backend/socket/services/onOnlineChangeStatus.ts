@@ -1,21 +1,20 @@
 import { Server } from "socket.io";
 import Message from "../../models/Message";
 import NotDelivered from "../../models/NotDelivered";
-import { userSocketIds } from "../../server";
+import { userSocketIds } from "./userSocketIds";
 import mongoose from "mongoose";
 
 export const onOnlineChangeStatus = async (userId: string, io: Server) => {
   const session = await mongoose.startSession();
-  let structureMessage: Record<string, string[]> = {};
   try {
-    await session.withTransaction(async () => {
+    const structureMessage = await session.withTransaction(async () => {
       const notDeliveredMessages = await NotDelivered.find({
         receiver_id: userId,
       })
         .session(session)
         .select("_id message_id sender_id")
         .lean();
-      if (notDeliveredMessages.length === 0) return;
+      if (notDeliveredMessages.length === 0) return {};
       const messageIds = notDeliveredMessages.map((item) => item.message_id);
       await Message.updateMany(
         {
@@ -29,7 +28,7 @@ export const onOnlineChangeStatus = async (userId: string, io: Server) => {
         },
         { session },
       );
-      structureMessage = notDeliveredMessages.reduce(
+      const messagesBySender = notDeliveredMessages.reduce(
         (acc, item) => {
           const id = item.sender_id.toString();
           const message_id = item.message_id.toString();
@@ -43,6 +42,7 @@ export const onOnlineChangeStatus = async (userId: string, io: Server) => {
         {} as Record<string, string[]>,
       );
       await NotDelivered.deleteMany({ receiver_id: userId }, { session });
+      return messagesBySender;
     });
     Object.entries(structureMessage).forEach(([sender_id, messageIds]) => {
       const socketExist = userSocketIds.get(sender_id);
@@ -55,7 +55,7 @@ export const onOnlineChangeStatus = async (userId: string, io: Server) => {
         }
       }
     });
-  } catch (error) {
-    console.error(error);
+  } finally {
+    await session.endSession();
   }
 };

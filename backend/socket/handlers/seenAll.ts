@@ -1,5 +1,5 @@
 import { Server, Socket } from "socket.io";
-import { userSocketIds } from "../../server";
+import { userSocketIds } from "../services/userSocketIds";
 import Message from "../../models/Message";
 import Conversation from "../../models/Conversation";
 import mongoose from "mongoose";
