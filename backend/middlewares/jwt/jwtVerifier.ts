@@ -4,25 +4,14 @@ import jwt from "jsonwebtoken";
 import { AuthRequest } from "../../types/AuthRequest";
 import redisConnect from "../../config/redis_connect";
 //This middleware checks request by accessing their token attached at req header, using jwt.verify it will verify and return result as per token validation. If token validates user can move forward otherwise unauthorized.
-const jwtVerifier = async (
+const verifyAccessToken = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction,
+  token: string,
+  populateCache: boolean,
 ) => {
   try {
-    const header = req.headers["authorization"];
-    if (!header) {
-      return res.status(400).json({
-        message: "Looks Like you have not login yet",
-        issue: "not verified",
-      });
-    }
-    const token = header.split(" ")[1]; // bearer token...
-    if (!token) {
-      return res
-        .status(403)
-        .json({ message: "Invalid token format", issue: "not verified" });
-    }
     const decoded = jwt.verify(
       token,
       process.env.ACCESS_TOKEN_KEY as string,
@@ -48,12 +37,14 @@ const jwtVerifier = async (
         fullPhone: UserExist.fullPhone,
         lastSeen: UserExist.lastSeen,
       };
-      await redisConnect.set(
-        `WhatsAppUserInfo-${eUser._id}`,
-        JSON.stringify(eUser),
-        "EX",
-        7 * 24 * 60 * 60,
-      );
+      if (populateCache) {
+        await redisConnect.set(
+          `WhatsAppUserInfo-${eUser._id}`,
+          JSON.stringify(eUser),
+          "EX",
+          7 * 24 * 60 * 60,
+        );
+      }
       req.user = eUser;
       req.actk = token;
     } else {
@@ -86,4 +77,34 @@ const jwtVerifier = async (
     return res.status(500).json({ message: "Internal Server Error" });
   }
 };
+
+const jwtVerifier = (req: AuthRequest, res: Response, next: NextFunction) => {
+  const header = req.headers.authorization;
+  if (!header) {
+    return res.status(400).json({
+      message: "Looks Like you have not login yet",
+      issue: "not verified",
+    });
+  }
+  const token = header.split(" ")[1];
+  if (!token) {
+    return res
+      .status(403)
+      .json({ message: "Invalid token format", issue: "not verified" });
+  }
+  return verifyAccessToken(req, res, next, token, true);
+};
+
+export const verifyAccessCookie = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction,
+) => {
+  const token = req.cookies?.actk;
+  if (typeof token !== "string" || !token) {
+    return res.status(401).json({ message: "Unauthorized", issue: "not verified" });
+  }
+  return verifyAccessToken(req, res, next, token, false);
+};
+
 export default jwtVerifier;

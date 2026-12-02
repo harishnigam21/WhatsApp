@@ -12,6 +12,7 @@ test("server installs listeners before reconciliation and fences offline writes 
   const pending = [];
   const writes = [];
   let onConnection;
+  const mounts = new Map();
   const io = {
     engine: { use() {} },
     on(event, listener) { if (event === "connection") onConnection = listener; },
@@ -20,7 +21,7 @@ test("server installs listeners before reconciliation and fences offline writes 
   };
   const register = (name) => (_io, socket) => socket.on(name, () => {});
   const bypass = {
-    express: () => ({ use() {}, get() {} }),
+    express: () => ({ use(path, route) { mounts.set(path, route); }, get() {} }),
     "node:http": { createServer: () => ({ listen() {} }) },
     http: { createServer: () => ({ listen() {} }) },
     cors: () => () => {},
@@ -45,7 +46,7 @@ test("server installs listeners before reconciliation and fences offline writes 
     "./socket/handlers/fileUpload": { registerFileUploadHandlers: register("upload") },
   };
   bypass.express.json = () => () => {};
-  for (const route of ["Auth", "Message", "Users", "Chat", "Contact"]) bypass["./routes/" + route] = () => {};
+  for (const route of ["Auth", "Message", "Users", "Chat", "Contact", "Call"]) bypass["./routes/" + route] = () => {};
   bypass["./config/cors"] = {};
   bypass["./middlewares/credentials/credentials"] = () => {};
   const load = Module._load;
@@ -56,6 +57,7 @@ test("server installs listeners before reconciliation and fences offline writes 
   });
   t.after(() => userSocketIds.clear());
   require("../backend/server.ts");
+  assert.equal(mounts.get("/api/call"), bypass["./routes/Call"]);
   function connect(id) {
     const events = new Map();
     onConnection({ id, data: { userId: "presence-user" }, on: (event, handler) => events.set(event, handler) });

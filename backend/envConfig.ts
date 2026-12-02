@@ -1,5 +1,8 @@
 import { configDotenv } from "dotenv";
+import { readTurnConfig } from "./config/turn";
 configDotenv();
+
+export const turnConfig = readTurnConfig(process.env);
 
 export const envList = {
   PORT: process.env.PORT,

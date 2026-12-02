@@ -6,6 +6,7 @@ export const callRateLimits = {
   replay: { limit: 8, windowMs: 10_000 },
   sdp: { limit: 24, windowMs: 10_000 },
   ice: { limit: 400, windowMs: 5_000 },
+  iceServers: { limit: 10, windowMs: 60_000 },
 } as const;
 
 export type CallRateCategory = keyof typeof callRateLimits;
