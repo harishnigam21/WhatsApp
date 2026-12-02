@@ -4,6 +4,7 @@ import UserSlice from "./slices/UserSlice";
 import SocketSlice from "./slices/SocketSlice";
 import ChatSlice from "./slices/ChatSlice";
 import LayoutSlice from "./slices/LayoutSlice";
+import callSlice from "./slices/CallSlice";
 import { socketMiddleware } from "./socketMiddleware";
 import { TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
 import { listenerMiddleware } from "./listenerMiddleware";
@@ -15,12 +16,13 @@ export const store = configureStore({
     socket: SocketSlice,
     chat: ChatSlice,
     layout: LayoutSlice,
+    call: callSlice,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware()
       .prepend(listenerMiddleware.middleware)
       .concat(socketMiddleware),
-      
+
   devTools: process.env.NODE_ENV !== "production",
 });
 

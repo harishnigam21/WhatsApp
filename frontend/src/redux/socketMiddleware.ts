@@ -26,6 +26,20 @@ import {
   setLoginStatus,
   setQRSession,
 } from "./slices/UserSlice";
+import { registerCallSocketHandlers } from "./registerCallSocketHandlers";
+import {
+  initiateCall,
+  acceptCall,
+  rejectCall,
+  cancelCall,
+  endCall,
+} from "./callActions";
+import { CallState, resetCall, setCall } from "./slices/CallSlice";
+import { registerWebRTCHandlers } from "./registerWebRTCHandlers";
+import { toggleMute } from "./callActions";
+import { setMuted } from "./slices/CallSlice";
+import { webRTCService } from "@/services/webrtc/WebRTCService";
+import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
 
 export let socket: Socket | null = null;
 
@@ -33,6 +47,7 @@ export const socketMiddleware: Middleware =
   (store) => (next) => (action: any) => {
     if (action.type === "socket/connect") {
       const userId = action.payload;
+
       if (!userId) return next(action);
       if (!socket) {
         socket = io(process.env.NEXT_PUBLIC_BACKEND_HOST, {
@@ -43,7 +58,10 @@ export const socketMiddleware: Middleware =
           reconnectionDelay: 1000,
           reconnectionDelayMax: 5000,
         });
-
+        // Call lifecycle management
+        registerCallSocketHandlers(socket, store, userId);
+        // WebRTC media connection management
+        registerWebRTCHandlers(socket, store);
         socket.on("connect", () => {
           store.dispatch(setConnectionStatus(true));
         });
@@ -248,5 +266,239 @@ export const socketMiddleware: Middleware =
       socket = null;
     }
 
+    //call actions
+    const isCallAction =
+      initiateCall.match(action) ||
+      acceptCall.match(action) ||
+      rejectCall.match(action) ||
+      cancelCall.match(action) ||
+      endCall.match(action);
+    if (isCallAction) {
+      if (!socket?.connected) {
+        toast.error("Socket is not connected");
+        return next(action);
+      }
+
+      const { call } = store.getState() as {
+        call: CallState;
+      };
+
+      // Initiate outgoing call
+
+      if (initiateCall.match(action)) {
+        const { receiverId, type } = action.payload;
+
+        const isActiveCall = [
+          "initiating",
+          "ringing",
+          "connecting",
+          "connected",
+        ].includes(call.status);
+
+        if (isActiveCall || call.isRequestingMedia) {
+          return next(action);
+        }
+
+        const currentSocket = socket;
+
+        store.dispatch(resetCall());
+
+        store.dispatch(
+          setCall({
+            receiverId,
+            type,
+            direction: "outgoing",
+            status: "initiating",
+            isRequestingMedia: true,
+            createdAt: new Date().toISOString(),
+          }),
+        );
+
+        void (async () => {
+          try {
+            await webRTCService.initializeLocalStream();
+
+            const { call: latestCall } = store.getState() as {
+              call: CallState;
+            };
+
+            if (
+              socket !== currentSocket ||
+              !currentSocket?.connected ||
+              latestCall.status !== "initiating" ||
+              latestCall.receiverId !== receiverId
+            ) {
+              return;
+            }
+
+            store.dispatch(
+              setCall({
+                isRequestingMedia: false,
+              }),
+            );
+
+            currentSocket.emit("call:initiate", {
+              receiverId,
+              type,
+            });
+          } catch (error) {
+            const { call: latestCall } = store.getState() as {
+              call: CallState;
+            };
+
+            if (
+              latestCall.status !== "initiating" ||
+              latestCall.receiverId !== receiverId
+            ) {
+              return;
+            }
+
+            const message = getMediaErrorMessage(error);
+
+            webRTCService.cleanup();
+
+            store.dispatch(
+              setCall({
+                status: "failed",
+                isRequestingMedia: false,
+                error: message,
+              }),
+            );
+
+            toast.error(message);
+          }
+        })();
+
+        return next(action);
+      }
+
+      const { callId, status, direction } = call;
+
+      if (!callId) return next(action);
+
+      // Accept incoming call
+
+      if (
+        acceptCall.match(action) &&
+        status === "ringing" &&
+        direction === "incoming"
+      ) {
+        if (call.isRequestingMedia) {
+          return next(action);
+        }
+
+        const currentSocket = socket;
+
+        store.dispatch(
+          setCall({
+            isRequestingMedia: true,
+            error: null,
+          }),
+        );
+
+        void (async () => {
+          try {
+            await webRTCService.initializeLocalStream();
+
+            const { call: latestCall } = store.getState() as {
+              call: CallState;
+            };
+
+            if (
+              socket !== currentSocket ||
+              !currentSocket?.connected ||
+              latestCall.callId !== callId ||
+              latestCall.status !== "ringing"
+            ) {
+              return;
+            }
+
+            store.dispatch(
+              setCall({
+                isRequestingMedia: false,
+              }),
+            );
+
+            currentSocket.emit("call:accept", {
+              callId,
+            });
+          } catch (error) {
+            const { call: latestCall } = store.getState() as {
+              call: CallState;
+            };
+
+            if (
+              latestCall.callId !== callId ||
+              latestCall.status !== "ringing"
+            ) {
+              return;
+            }
+
+            const message = getMediaErrorMessage(error);
+
+            webRTCService.cleanup();
+
+            store.dispatch(
+              setCall({
+                isRequestingMedia: false,
+                error: message,
+              }),
+            );
+
+            toast.error(message);
+          }
+        })();
+
+        return next(action);
+      }
+
+      // Reject incoming call
+      if (
+        rejectCall.match(action) &&
+        status === "ringing" &&
+        direction === "incoming"
+      ) {
+        socket.emit("call:reject", { callId });
+      }
+
+      // Cancel outgoing call
+      if (
+        cancelCall.match(action) &&
+        status === "ringing" &&
+        direction === "outgoing"
+      ) {
+        socket.emit("call:cancel", { callId });
+      }
+
+      // End accepted call
+      if (
+        endCall.match(action) &&
+        ["connecting", "connected"].includes(status)
+      ) {
+        socket.emit("call:end", { callId });
+      }
+
+      return next(action);
+    }
+    //mute toggle action
+    if (toggleMute.match(action)) {
+      const { call } = store.getState() as {
+        call: CallState;
+      };
+
+      if (!["connecting", "connected"].includes(call.status)) {
+        return next(action);
+      }
+
+      const isMuted = !call.isMuted;
+
+      const success = webRTCService.setMuted(isMuted);
+
+      if (success) {
+        store.dispatch(setMuted(isMuted));
+      }
+
+      return next(action);
+    }
     return next(action);
   };

@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import WhatsAppLoading from "../loader/WhatsAppLoading";
 import { setRightPartActive } from "@/redux/slices/ChatSlice";
+import CallTestPanel from "../call/CallTestPanel";
 export default function MainLayout({
   children,
 }: {
@@ -88,6 +89,7 @@ export default function MainLayout({
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
     <section className="w-full h-full grow flex overflow-hidden">
+      <CallTestPanel receiverId={selectedContact?._id} />
       {/* sidebar */}
       <SideBar sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} />
       {/* participant and contact list */}

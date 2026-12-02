@@ -1,0 +1,13 @@
+import { createAction } from "@reduxjs/toolkit";
+import { CallType } from "./slices/CallSlice";
+
+export const initiateCall = createAction<{
+  receiverId: string;
+  type: CallType;
+}>("call/initiate");
+
+export const acceptCall = createAction("call/accept");
+export const rejectCall = createAction("call/reject");
+export const cancelCall = createAction("call/cancel");
+export const toggleMute = createAction("call/toggleMute");
+export const endCall = createAction("call/end");

@@ -20,6 +20,10 @@ import { markSeen } from "./socket/handlers/markSeen";
 import { onOnlineChangeStatus } from "./socket/services/onOnlineChangeStatus";
 import { socketLogs } from "./socket/services/socketLogs";
 import { verifyUser } from "./socket/services/verifyUser";
+import {
+  handleCallSocketDisconnect,
+  registerCallHandlers,
+} from "./socket/handlers/call";
 connectDB();
 const app = express();
 app.use(cookieParser());
@@ -67,24 +71,43 @@ io.on("connection", async (socket) => {
   markSeen(io, socket);
   //file upload
   registerFileUploadHandlers(io, socket);
+  //call feature
+  registerCallHandlers(io, socket);
   //on disconnect
-  socket.on("disconnect", (reason) => {
+  socket.on("disconnect", async (reason) => {
     const newDate = new Date();
-    const captureLast = async () => {
-      await User.findByIdAndUpdate(userId, {
-        $set: { lastSeen: newDate },
+    try {
+      // disconnect call
+      handleCallSocketDisconnect(io, socket);
+      // Remove only the disconnected socket
+      const userSockets = userSocketIds.get(userId);
+
+      userSockets?.delete(socket.id);
+
+      // User is offline only when no sockets remain
+      const isOffline = !userSockets || userSockets.size === 0;
+
+      if (isOffline) {
+        userSocketIds.delete(userId);
+
+        await User.findByIdAndUpdate(userId, {
+          $set: { lastSeen: newDate },
+        });
+
+        io.emit("getOfflineUser", { userId, lastSeen: newDate });
+      }
+
+      io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
+
+      console.log("User Disconnected", {
+        userId,
+        socketId: socket.id,
+        reason,
+        time: newDate.toISOString(),
       });
-    };
-    captureLast();
-    console.error("User Disconnected", {
-      userId: userId,
-      reason,
-      time: new Date().toISOString(),
-    });
-    console.log("User DisConnected", userId);
-    io.emit("getOfflineUser", { userId, lastSeen: newDate });
-    userSocketIds.delete(userId);
-    io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
+    } catch (error) {
+      console.error("Disconnect handling failed:", error);
+    }
   });
 });
 
