@@ -52,6 +52,7 @@ import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import { useRouter } from "next/navigation";
 import { formatBytes } from "@/utils/formatBytes";
 import RightPartMenu from "./RightPartMenu";
+import CallTestPanel from "../call/CallTestPanel";
 import { handleDeleteMessage } from "@/services/MessageDelete";
 import ContactInfo from "./ContactInfo";
 import { NextMessages } from "@/services/NextMessages";
@@ -527,6 +528,7 @@ export default function RightPart({
         setOptions(true);
       }}
     >
+      <CallTestPanel receiverId={selectedContact._id} />
       {/* heading */}
       <div className="w-full box-border py-3 px-1 sm:px-4 flex flex-nowrap justify-between gap-1 h-16 bg-bgsec/40">
         <div

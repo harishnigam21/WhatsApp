@@ -15,6 +15,10 @@ export default function MainLayout({
   const dispatch = useAppDispatch();
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);
+  const hasCall = useAppSelector((store) =>
+    ["initiating", "ringing", "connecting", "connected"].includes(store.call.status),
+  );
+  const { mainLayout, inviteTemplate } = useAppSelector((store) => store.layout);
   const { selectedContact, selectedContactLoading, rightPartActive } =
     useAppSelector((store) => store.chat);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
@@ -88,8 +92,10 @@ export default function MainLayout({
   }, [selectedContact]);
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
-    <section className="w-full h-full grow flex overflow-hidden">
-      <CallTestPanel receiverId={selectedContact?._id} />
+    <section className="relative w-full h-full grow flex overflow-hidden">
+      {hasCall && (!selectedContact || !mainLayout.rightpart || inviteTemplate) && (
+        <CallTestPanel />
+      )}
       {/* sidebar */}
       <SideBar sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} />
       {/* participant and contact list */}
