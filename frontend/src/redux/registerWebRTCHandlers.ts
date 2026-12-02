@@ -4,18 +4,21 @@ import { Dispatch, UnknownAction } from "@reduxjs/toolkit";
 import { CallState, setCall } from "./slices/CallSlice";
 
 import { webRTCService } from "@/services/webrtc/WebRTCService";
-import { callRecoveryService } from "@/services/calling/CallRecoveryService";
-import { canRecoverCall } from "@/services/calling/canRecoverCall";
 
 interface WebRTCStore {
   dispatch: Dispatch<UnknownAction>;
   getState: () => unknown;
 }
 
-export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
+export const registerWebRTCHandlers = (
+  socket: Socket,
+  store: WebRTCStore,
+  onFailure: (callId: string, reason: string) => void,
+) => {
   let activeCallId: string | null = null;
   let connectionTimeout: ReturnType<typeof setTimeout> | null = null;
   let reconnectionTimeout: ReturnType<typeof setTimeout> | null = null;
+  let deferredFailure: { callId: string; reason: string } | null = null;
   const CONNECTION_TIMEOUT = 30_000;
   const RECONNECTION_TIMEOUT = 15_000;
 
@@ -39,41 +42,36 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
     clearAllTimeouts();
 
+    deferredFailure = null;
     webRTCService.cleanup();
-
-    store.dispatch(
-      setCall({
-        isReconnecting: false,
-      }),
-    );
   };
 
-  // Handle WebRTC initialization or negotiation failure
+  const signalingReady = () => {
+    const call = getCall();
+    return socket.connected &&
+      call.signalingStatus === "connected" &&
+      call.remoteSignalingStatus === "connected";
+  };
+
   const handleFailure = (callId: string, error: unknown) => {
     if (!isActiveSession(callId)) return;
+    const reason = error instanceof Error ? error.message : "WebRTC connection failed";
 
-    console.error("WebRTC error:", error);
+    const call = getCall();
+    if (call.signalingStatus === "reconnecting" || call.remoteSignalingStatus === "disconnected") {
+      deferredFailure = { callId, reason };
+      return;
+    }
 
-    const signalingWasConnected = getCall().signalingStatus === "connected";
+    onFailure(callId, reason);
+  };
 
-    cleanup();
-
-    callRecoveryService.clearCredentials(callId);
-
-    store.dispatch(
-      setCall({
-        status: "failed",
-        signalingStatus: "disconnected",
-        isReconnecting: false,
-        isRequestingMedia: false,
-        endedAt: new Date().toISOString(),
-        error:
-          error instanceof Error ? error.message : "WebRTC connection failed",
-      }),
-    );
-
-    if (socket.connected && signalingWasConnected) {
-      socket.emit("call:end", { callId });
+  const onSignalingReady = () => {
+    if (!signalingReady() || !deferredFailure) return;
+    const failure = deferredFailure;
+    deferredFailure = null;
+    if (webRTCService.getPeerConnection()?.connectionState !== "connected") {
+      handleFailure(failure.callId, new Error(failure.reason));
     }
   };
 
@@ -135,11 +133,12 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
     if (!isActiveSession(callId)) return null;
 
     const pc = webRTCService.createPeerConnection();
+    store.dispatch(setCall({ mediaConnectionState: pc.connectionState }));
 
     // Send locally generated ICE candidates
     webRTCService.setOnIceCandidate((candidate) => {
       if (!isActiveSession(callId)) return;
-      if (!socket.connected) return;
+      if (!signalingReady()) return;
 
       socket.emit("call:ice-candidate", {
         callId,
@@ -154,6 +153,7 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
       const connectionState = pc.connectionState;
 
+      store.dispatch(setCall({ mediaConnectionState: connectionState }));
       console.log("WebRTC connection state:", connectionState);
 
       switch (connectionState) {
@@ -163,11 +163,11 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
         case "connected":
           clearAllTimeouts();
+          deferredFailure = null;
 
           store.dispatch(
             setCall({
               status: "connected",
-              isReconnecting: false,
               connectedAt: getCall().connectedAt ?? new Date().toISOString(),
             }),
           );
@@ -176,12 +176,6 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
         case "disconnected":
           if (getCall().status === "connected") {
-            store.dispatch(
-              setCall({
-                isReconnecting: true,
-              }),
-            );
-
             startReconnectionTimeout(callId);
           }
 
@@ -223,23 +217,7 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
     clearConnectionTimeout();
     clearReconnectionTimeout();
   };
-  //Temp
-  socket.on("connect", () => {
-    const call = getCall();
-
-    console.log("[Socket Reconnected]", {
-      socketId: socket.id,
-      callId: call.callId,
-      callStatus: call.status,
-      signalingStatus: call.signalingStatus,
-      hasRecoveryCredentials: call.callId
-        ? callRecoveryService.hasCredentials(call.callId)
-        : false,
-      peerConnectionState: webRTCService.getPeerConnection()?.connectionState,
-    });
-  });
-  // CALLER: Receiver accepted the call
-  socket.on("call:accepted", async ({ callId }: { callId: string }) => {
+  const onAccepted = async (callId: string) => {
     if (getCall().direction !== "outgoing") return;
     if (!prepareSession(callId)) return;
 
@@ -252,6 +230,7 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
       if (!isActiveSession(callId)) return;
 
+      if (!signalingReady()) return;
       socket.emit("call:offer", {
         callId,
         offer,
@@ -261,14 +240,7 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
     } catch (error) {
       handleFailure(callId, error);
     }
-  });
-
-  // RECEIVER: Acceptance confirmed by backend
-  socket.on("call:accepted-confirmed", ({ callId }: { callId: string }) => {
-    if (getCall().direction !== "incoming") return;
-
-    prepareSession(callId);
-  });
+  };
 
   // RECEIVER: Receive caller's SDP offer
   socket.on(
@@ -296,6 +268,7 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
 
         if (!isActiveSession(callId)) return;
 
+        if (!signalingReady()) return;
         socket.emit("call:answer", {
           callId,
           answer,
@@ -351,81 +324,5 @@ export const registerWebRTCHandlers = (socket: Socket, store: WebRTCStore) => {
     },
   );
 
-  // BOTH: Cleanup when the call ends
-  socket.on("call:ended", ({ callId }: { callId: string }) => {
-    callRecoveryService.clearCredentials(callId);
-
-    if (activeCallId !== callId) return;
-
-    cleanup();
-  });
-
-  // Cleanup on socket disconnection
-
-  socket.on("disconnect", (reason) => {
-    const call = getCall();
-
-    const isIntentionalDisconnect =
-      reason === "io client disconnect" || reason === "io server disconnect";
-
-    if (
-      !isIntentionalDisconnect &&
-      canRecoverCall(call) &&
-      activeCallId === call.callId
-    ) {
-      console.log("Preserving WebRTC connection:", call.callId);
-
-      return;
-    }
-
-    cleanup();
-
-    callRecoveryService.clearCredentials();
-
-    store.dispatch(
-      setCall({
-        isRequestingMedia: false,
-        signalingStatus: "disconnected",
-      }),
-    );
-  });
-
-  const terminalEvents = [
-    "call:rejected",
-    "call:rejected-elsewhere",
-    "call:cancelled",
-    "call:cancelled-confirmed",
-    "call:timeout",
-    "call:missed",
-    "call:unavailable",
-    "call:answered-elsewhere",
-    "call:failed",
-    "call:error",
-  ];
-  terminalEvents.forEach((event) => {
-    socket.on(event, () => {
-      const call = getCall();
-
-      const isTerminal = [
-        "idle",
-        "rejected",
-        "cancelled",
-        "ended",
-        "missed",
-        "busy",
-        "unavailable",
-        "failed",
-      ].includes(call.status);
-
-      if (!isTerminal) return;
-      callRecoveryService.clearCredentials();
-      cleanup();
-
-      store.dispatch(
-        setCall({
-          isRequestingMedia: false,
-        }),
-      );
-    });
-  });
+  return { cleanup, onAccepted, prepareSession, onSignalingReady };
 };

@@ -23,7 +23,12 @@ class WebRTCService {
 
   // Request microphone access
   async initializeLocalStream(): Promise<MediaStream> {
+    const generation = this.mediaGeneration;
     const permission = await this.getMicrophonePermission();
+
+    if (generation !== this.mediaGeneration) {
+      throw new Error("Media initialization cancelled");
+    }
 
     if (permission === "denied") {
       throw new DOMException(
@@ -47,8 +52,6 @@ class WebRTCService {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Media devices are not supported");
     }
-
-    const generation = this.mediaGeneration;
 
     const request = navigator.mediaDevices
       .getUserMedia({
@@ -131,13 +134,14 @@ class WebRTCService {
   }
 
   async createOffer(): Promise<RTCSessionDescriptionInit> {
-    if (!this.peerConnection) {
+    const pc = this.peerConnection;
+    if (!pc) {
       throw new Error("Peer connection is not initialized");
     }
 
-    const offer = await this.peerConnection.createOffer();
+    const offer = await pc.createOffer();
 
-    await this.peerConnection.setLocalDescription(offer);
+    await pc.setLocalDescription(offer);
 
     console.log("SDP offer created:", offer);
 
@@ -145,13 +149,14 @@ class WebRTCService {
   }
 
   async createAnswer(): Promise<RTCSessionDescriptionInit> {
-    if (!this.peerConnection) {
+    const pc = this.peerConnection;
+    if (!pc) {
       throw new Error("Peer connection is not initialized");
     }
 
-    const answer = await this.peerConnection.createAnswer();
+    const answer = await pc.createAnswer();
 
-    await this.peerConnection.setLocalDescription(answer);
+    await pc.setLocalDescription(answer);
 
     console.log("SDP answer created:", answer);
 

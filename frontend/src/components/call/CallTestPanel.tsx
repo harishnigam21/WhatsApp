@@ -45,7 +45,7 @@ export default function CallTestPanel({ receiverId }: Props) {
       <h2 className="mb-3 font-semibold">Call Testing Panel</h2>
 
       <div className="space-y-1 text-xs break-all">
-        <p>Status: {call.status}</p>
+        <p>Call status: {call.status}</p>
         <p>Direction: {call.direction || "-"}</p>
         <p>Type: {call.type || "-"}</p>
         <p>Call ID: {call.callId || "-"}</p>
@@ -58,15 +58,8 @@ export default function CallTestPanel({ receiverId }: Props) {
           Waiting for microphone permission...
         </p>
       )}
-      {call.isReconnecting && (
-        <div className="flex items-center gap-2 text-yellow-500">
-          <span className="size-2 rounded-full bg-yellow-500 animate-pulse" />
-
-          <span>Reconnecting...</span>
-        </div>
-      )}
       <div className="flex items-center gap-2">
-        <span>Signaling:</span>
+        <span>Local signaling:</span>
         <span
           className={
             call.signalingStatus === "connected"
@@ -78,6 +71,12 @@ export default function CallTestPanel({ receiverId }: Props) {
         >
           {call.signalingStatus}
         </span>
+      </div>
+      <div className="space-y-1 text-xs">
+        <p>Remote signaling: {call.remoteSignalingStatus}</p>
+        <p>WebRTC: {call.mediaConnectionState}</p>
+        {call.recoveryAttempt > 0 && <p>Recovery attempts: {call.recoveryAttempt}</p>}
+        {call.recoveryFailure && <p>Recovery failure: {call.recoveryFailure}</p>}
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {/* Initiate call */}

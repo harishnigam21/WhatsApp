@@ -35,13 +35,13 @@ import {
   endCall,
 } from "./callActions";
 import { CallState, resetCall, setCall } from "./slices/CallSlice";
-import { registerWebRTCHandlers } from "./registerWebRTCHandlers";
 import { toggleMute } from "./callActions";
 import { setMuted } from "./slices/CallSlice";
 import { webRTCService } from "@/services/webrtc/WebRTCService";
 import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
 
 export let socket: Socket | null = null;
+let disposeCall: (() => void) | undefined;
 
 export const socketMiddleware: Middleware =
   (store) => (next) => (action: any) => {
@@ -58,10 +58,7 @@ export const socketMiddleware: Middleware =
           reconnectionDelay: 1000,
           reconnectionDelayMax: 5000,
         });
-        // Call lifecycle management
-        registerCallSocketHandlers(socket, store, userId);
-        // WebRTC media connection management
-        registerWebRTCHandlers(socket, store);
+        disposeCall = registerCallSocketHandlers(socket, store, userId);
         socket.on("connect", () => {
           store.dispatch(setConnectionStatus(true));
         });
@@ -260,10 +257,16 @@ export const socketMiddleware: Middleware =
       return;
     }
 
+    if (setLoginStatus.match(action) && action.payload === "unauthenticated") {
+      disposeCall?.();
+    }
+
     // DISCONNECT
     if (action.type === "socket/disconnect" && socket) {
+      disposeCall?.();
       socket.disconnect();
       socket = null;
+      disposeCall = undefined;
     }
 
     //call actions
@@ -282,6 +285,10 @@ export const socketMiddleware: Middleware =
       const { call } = store.getState() as {
         call: CallState;
       };
+      if (call.signalingStatus === "reconnecting") {
+        toast.error("Call signaling is reconnecting");
+        return next(action);
+      }
 
       // Initiate outgoing call
 

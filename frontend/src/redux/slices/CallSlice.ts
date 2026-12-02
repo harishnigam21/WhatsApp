@@ -36,8 +36,12 @@ export interface CallState {
 
   error: string | null;
   isRequestingMedia: boolean;
-  isReconnecting: boolean;
   signalingStatus: CallSignalingStatus;
+  remoteSignalingStatus: "unknown" | "connected" | "disconnected";
+  remoteRecoveryDeadline: string | null;
+  mediaConnectionState: RTCPeerConnectionState | "idle";
+  recoveryAttempt: number;
+  recoveryFailure: string | null;
 }
 
 export type CallSignalingStatus = "connected" | "reconnecting" | "disconnected";
@@ -60,8 +64,12 @@ const initialState: CallState = {
 
   error: null,
   isRequestingMedia: false,
-  isReconnecting: false,
   signalingStatus: "disconnected",
+  remoteSignalingStatus: "unknown",
+  remoteRecoveryDeadline: null,
+  mediaConnectionState: "idle",
+  recoveryAttempt: 0,
+  recoveryFailure: null,
 };
 
 const CallSlice = createSlice({
