@@ -1,6 +1,25 @@
 export type CallType = "audio" | "video";
 export type CallParticipant = "caller" | "receiver";
 
+export interface CallMediaReference {
+  callId: string;
+  generation: number;
+}
+
+export interface CallMediaCandidate {
+  candidate: string;
+  sdpMid: string | null;
+  sdpMLineIndex: number | null;
+  usernameFragment?: string | null;
+}
+
+export interface CallMediaNegotiation {
+  generation: number;
+  offer: { type: "offer"; sdp: string };
+  answer?: { type: "answer"; sdp: string };
+  candidates: Record<CallParticipant, Map<string, CallMediaCandidate>>;
+}
+
 export interface RecoverCallPayload {
   callId: string;
   recoveryToken: string;
@@ -80,6 +99,7 @@ export interface CallSession {
 
   callerRecovery: CallParticipantRecovery;
   receiverRecovery?: CallParticipantRecovery;
+  mediaNegotiation?: CallMediaNegotiation;
 }
 export interface CallParticipantRecovery {
   tokenHash: string;

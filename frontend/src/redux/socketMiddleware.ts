@@ -33,6 +33,7 @@ import {
   rejectCall,
   cancelCall,
   endCall,
+  simulateIceRestart,
 } from "./callActions";
 import { CallState, resetCall, setCall } from "./slices/CallSlice";
 import { toggleMute } from "./callActions";
@@ -41,7 +42,7 @@ import { webRTCService } from "@/services/webrtc/WebRTCService";
 import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
 
 export let socket: Socket | null = null;
-let disposeCall: (() => void) | undefined;
+let callHandlers: ReturnType<typeof registerCallSocketHandlers> | undefined;
 
 export const socketMiddleware: Middleware =
   (store) => (next) => (action: any) => {
@@ -58,7 +59,7 @@ export const socketMiddleware: Middleware =
           reconnectionDelay: 1000,
           reconnectionDelayMax: 5000,
         });
-        disposeCall = registerCallSocketHandlers(socket, store, userId);
+        callHandlers = registerCallSocketHandlers(socket, store, userId);
         socket.on("connect", () => {
           store.dispatch(setConnectionStatus(true));
         });
@@ -258,15 +259,20 @@ export const socketMiddleware: Middleware =
     }
 
     if (setLoginStatus.match(action) && action.payload === "unauthenticated") {
-      disposeCall?.();
+      callHandlers?.disposeCall();
     }
 
     // DISCONNECT
     if (action.type === "socket/disconnect" && socket) {
-      disposeCall?.();
+      callHandlers?.disposeCall();
       socket.disconnect();
       socket = null;
-      disposeCall = undefined;
+      callHandlers = undefined;
+    }
+
+    if (simulateIceRestart.match(action)) {
+      callHandlers?.simulateIceRestart();
+      return next(action);
     }
 
     //call actions

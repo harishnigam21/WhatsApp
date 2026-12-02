@@ -10,7 +10,6 @@ class WebRTCService {
     ],
   };
 
-  private pendingIceCandidates: RTCIceCandidateInit[] = [];
   private onIceCandidateCallback:
     | ((candidate: RTCIceCandidateInit) => void)
     | null = null;
@@ -131,91 +130,6 @@ class WebRTCService {
       readyState: this.remoteAudio?.readyState,
       currentTime: this.remoteAudio?.currentTime,
     });
-  }
-
-  async createOffer(): Promise<RTCSessionDescriptionInit> {
-    const pc = this.peerConnection;
-    if (!pc) {
-      throw new Error("Peer connection is not initialized");
-    }
-
-    const offer = await pc.createOffer();
-
-    await pc.setLocalDescription(offer);
-
-    console.log("SDP offer created:", offer);
-
-    return offer;
-  }
-
-  async createAnswer(): Promise<RTCSessionDescriptionInit> {
-    const pc = this.peerConnection;
-    if (!pc) {
-      throw new Error("Peer connection is not initialized");
-    }
-
-    const answer = await pc.createAnswer();
-
-    await pc.setLocalDescription(answer);
-
-    console.log("SDP answer created:", answer);
-
-    return answer;
-  }
-
-  async setRemoteDescription(
-    description: RTCSessionDescriptionInit,
-  ): Promise<void> {
-    const pc = this.peerConnection;
-    if (!pc) {
-      throw new Error("Peer connection is not initialized");
-    }
-
-    await pc.setRemoteDescription(description);
-
-    if (this.peerConnection !== pc) return;
-
-    console.log("Remote description applied:", description.type);
-
-    // Process previously received ICE candidates
-    await this.flushPendingIceCandidates();
-  }
-
-  async addIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
-    const pc = this.peerConnection;
-
-    // Queue candidate until the connection and
-    // remote description are ready
-    if (!pc || !pc.remoteDescription) {
-      this.pendingIceCandidates.push(candidate);
-
-      console.log("ICE candidate queued:", this.pendingIceCandidates.length);
-
-      return;
-    }
-
-    await pc.addIceCandidate(candidate);
-
-    console.log("Remote ICE candidate added");
-  }
-
-  private async flushPendingIceCandidates(): Promise<void> {
-    const pc = this.peerConnection;
-
-    if (!pc || !pc.remoteDescription) return;
-
-    const candidates = this.pendingIceCandidates.splice(0);
-
-    for (const candidate of candidates) {
-      if (this.peerConnection !== pc) return;
-
-      try {
-        await pc.addIceCandidate(candidate);
-        console.log("Queued ICE candidate added");
-      } catch (error) {
-        console.error("Failed to add ICE candidate:", error);
-      }
-    }
   }
 
   async playRemoteAudio(): Promise<boolean> {
@@ -379,7 +293,6 @@ class WebRTCService {
   }
 
   closePeerConnection(): void {
-    this.pendingIceCandidates = [];
     this.onIceCandidateCallback = null;
 
     if (this.peerConnection) {

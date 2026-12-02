@@ -7,6 +7,7 @@ import {
   rejectCall,
   cancelCall,
   endCall,
+  simulateIceRestart,
 } from "@/redux/callActions";
 import { CallState, resetCall } from "@/redux/slices/CallSlice";
 import { toggleMute } from "@/redux/callActions";
@@ -75,6 +76,12 @@ export default function CallTestPanel({ receiverId }: Props) {
       <div className="space-y-1 text-xs">
         <p>Remote signaling: {call.remoteSignalingStatus}</p>
         <p>WebRTC: {call.mediaConnectionState}</p>
+        <p>ICE: {call.iceConnectionState}</p>
+        <p>SDP signaling: {call.sdpSignalingState}</p>
+        <p>Negotiation generation: {call.negotiationGeneration}</p>
+        <p>Media recovery: {call.mediaRecoveryStatus}</p>
+        <p>ICE restart attempts: {call.iceRestartAttempts}</p>
+        {call.mediaRecoveryFailure && <p>Last media failure: {call.mediaRecoveryFailure}</p>}
         {call.recoveryAttempt > 0 && <p>Recovery attempts: {call.recoveryAttempt}</p>}
         {call.recoveryFailure && <p>Recovery failure: {call.recoveryFailure}</p>}
       </div>
@@ -181,6 +188,15 @@ export default function CallTestPanel({ receiverId }: Props) {
       >
         Simulate Transport Failure
       </button>
+      {process.env.NODE_ENV === "development" && (
+        <button
+          className="p-2 border rounded-full m-2 disabled:opacity-50"
+          disabled={call.status !== "connected" || call.mediaRecoveryStatus !== "idle"}
+          onClick={() => dispatch(simulateIceRestart())}
+        >
+          Trigger ICE Restart
+        </button>
+      )}
     </div>
   );
 }

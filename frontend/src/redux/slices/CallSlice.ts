@@ -40,6 +40,12 @@ export interface CallState {
   remoteSignalingStatus: "unknown" | "connected" | "disconnected";
   remoteRecoveryDeadline: string | null;
   mediaConnectionState: RTCPeerConnectionState | "idle";
+  iceConnectionState: RTCIceConnectionState | "idle";
+  sdpSignalingState: RTCSignalingState | "idle";
+  negotiationGeneration: number;
+  mediaRecoveryStatus: "idle" | "passive" | "waiting_for_signaling" | "restarting" | "failed";
+  iceRestartAttempts: number;
+  mediaRecoveryFailure: string | null;
   recoveryAttempt: number;
   recoveryFailure: string | null;
 }
@@ -68,6 +74,12 @@ const initialState: CallState = {
   remoteSignalingStatus: "unknown",
   remoteRecoveryDeadline: null,
   mediaConnectionState: "idle",
+  iceConnectionState: "idle",
+  sdpSignalingState: "idle",
+  negotiationGeneration: 0,
+  mediaRecoveryStatus: "idle",
+  iceRestartAttempts: 0,
+  mediaRecoveryFailure: null,
   recoveryAttempt: 0,
   recoveryFailure: null,
 };

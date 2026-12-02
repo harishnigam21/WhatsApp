@@ -44,6 +44,9 @@ export const registerCallSocketHandlers = (
       remoteSignalingStatus: "unknown",
       remoteRecoveryDeadline: null,
       mediaConnectionState: "idle",
+      iceConnectionState: "idle",
+      sdpSignalingState: "idle",
+      mediaRecoveryStatus: "idle",
       isRequestingMedia: false,
       ...changes,
     });
@@ -59,10 +62,10 @@ export const registerCallSocketHandlers = (
   const media = registerWebRTCHandlers(socket, store, (callId, reason) => {
     if (!isCurrentCall(callId)) return;
     console.info("Call media failed", { callId, reason });
-    if (socket.connected && getCall().signalingStatus === "connected") {
+    if (socket.connected) {
       socket.emit("call:end", { callId });
     }
-    finish("failed", { error: reason });
+    finish("failed", { error: reason, mediaRecoveryStatus: "failed", mediaRecoveryFailure: reason });
   });
   const recovery = registerSignalingRecovery(
     socket, getCall, update, fail, media.onSignalingReady,
@@ -124,7 +127,7 @@ export const registerCallSocketHandlers = (
       acceptedAt: data.acceptedAt,
       remoteSignalingStatus: "connected",
     });
-    void media.onAccepted(data.callId);
+    media.prepareSession(data.callId);
   });
 
   socket.on("call:accepted-confirmed", (data: {
@@ -223,5 +226,5 @@ export const registerCallSocketHandlers = (
     finish("ended", { error: "Socket connection lost" });
   });
 
-  return disposeCall;
+  return { disposeCall, simulateIceRestart: media.simulateIceRestart };
 };

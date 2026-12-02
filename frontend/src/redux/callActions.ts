@@ -11,3 +11,4 @@ export const rejectCall = createAction("call/reject");
 export const cancelCall = createAction("call/cancel");
 export const toggleMute = createAction("call/toggleMute");
 export const endCall = createAction("call/end");
+export const simulateIceRestart = createAction("call/simulateIceRestart");

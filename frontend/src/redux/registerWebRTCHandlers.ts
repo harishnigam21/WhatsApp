@@ -1,8 +1,6 @@
-import { Socket } from "socket.io-client";
-import { Dispatch, UnknownAction } from "@reduxjs/toolkit";
-
+import type { Socket } from "socket.io-client";
+import type { Dispatch, UnknownAction } from "@reduxjs/toolkit";
 import { CallState, setCall } from "./slices/CallSlice";
-
 import { webRTCService } from "@/services/webrtc/WebRTCService";
 
 interface WebRTCStore {
@@ -10,319 +8,544 @@ interface WebRTCStore {
   getState: () => unknown;
 }
 
+interface Reference {
+  callId: string;
+  generation: number;
+}
+
+type Description = { type: "offer" | "answer"; sdp: string };
+type Offer = Reference & { offer: Description };
+type Candidate = Reference & { candidate: RTCIceCandidateInit };
+type MediaAck = { success: true } | { success: false; reason: string };
+
+interface Delivery {
+  acknowledged: boolean;
+  attempts: number;
+  pending?: { socketId: string };
+}
+
+interface Exchange {
+  generation: number;
+  invalid?: boolean;
+  local?: Description;
+  localApplied: boolean;
+  remote?: Description;
+  remoteApplied: boolean;
+  descriptionDelivery: Delivery;
+  candidates: Map<string, { candidate: RTCIceCandidateInit; delivery: Delivery }>;
+  completeAt?: number;
+}
+
+interface Recovery {
+  id: number;
+  deadline: number;
+  restartAt: number;
+  forced: boolean;
+  attempts: number;
+  nextAttemptAt: number;
+  requestedAt: number;
+}
+
+interface Session {
+  callId: string;
+  caller: boolean;
+  pc?: RTCPeerConnection;
+  exchange?: Exchange;
+  offer?: Offer;
+  incoming: Map<number, Map<string, { candidate: RTCIceCandidateInit; applied: boolean }>>;
+  recovery?: Recovery;
+  recoveryId: number;
+  lastRemoteRequest?: { generation: number; requestId: number };
+  initialDeadline: number;
+  syncAt: number;
+  busy: boolean;
+  queued: boolean;
+  timer: ReturnType<typeof setInterval>;
+}
+
+const INITIAL_TIMEOUT = 30_000;
+const PASSIVE_WAIT = 4_000;
+const RECOVERY_TIMEOUT = 32_000;
+const RESTART_TIMEOUT = 8_000;
+const SETTLE_TIME = 1_200;
+const MAX_RESTARTS = 3;
+const MAX_CANDIDATES = 128;
+const MAX_DELIVERIES = 5;
+const ACK_TIMEOUT = 1_500;
+
+const newDelivery = (): Delivery => ({ acknowledged: false, attempts: 0 });
+
+const candidateKey = (value: RTCIceCandidateInit) =>
+  JSON.stringify([value.candidate, value.sdpMid, value.sdpMLineIndex, value.usernameFragment]);
+
+const username = (candidate: RTCIceCandidateInit) =>
+  candidate.usernameFragment || /(?:^|\s)ufrag\s+(\S+)/.exec(candidate.candidate ?? "")?.[1];
+
+const hasUsername = (sdp: string, value: string) =>
+  sdp.split(/\r?\n/).includes("a=ice-ufrag:" + value);
+
+const isHealthy = (pc?: RTCPeerConnection) =>
+  pc?.connectionState === "connected" &&
+  (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed");
+
+const isDescription = (value: RTCSessionDescriptionInit, type: Description["type"]): value is Description =>
+  value?.type === type && typeof value.sdp === "string" && value.sdp.length > 0;
+
 export const registerWebRTCHandlers = (
   socket: Socket,
   store: WebRTCStore,
   onFailure: (callId: string, reason: string) => void,
 ) => {
-  let activeCallId: string | null = null;
-  let connectionTimeout: ReturnType<typeof setTimeout> | null = null;
-  let reconnectionTimeout: ReturnType<typeof setTimeout> | null = null;
-  let deferredFailure: { callId: string; reason: string } | null = null;
-  const CONNECTION_TIMEOUT = 30_000;
-  const RECONNECTION_TIMEOUT = 15_000;
-
+  let session: Session | undefined;
   const getCall = () => (store.getState() as { call: CallState }).call;
-
-  const isCurrentCall = (callId: string) => {
+  const update = (changes: Partial<CallState>) => store.dispatch(setCall(changes));
+  const isCurrent = (current: Session) => {
     const call = getCall();
-
-    return (
-      call.callId === callId &&
-      ["connecting", "connected"].includes(call.status)
-    );
+    return session === current && call.callId === current.callId &&
+      (call.status === "connecting" || call.status === "connected");
   };
-
-  const isActiveSession = (callId: string) =>
-    activeCallId === callId && isCurrentCall(callId);
-
-  // Release WebRTC resources
-  const cleanup = () => {
-    activeCallId = null;
-
-    clearAllTimeouts();
-
-    deferredFailure = null;
-    webRTCService.cleanup();
-  };
-
-  const signalingReady = () => {
+  const ready = () => {
     const call = getCall();
-    return socket.connected &&
-      call.signalingStatus === "connected" &&
+    return socket.connected && call.signalingStatus === "connected" &&
       call.remoteSignalingStatus === "connected";
   };
 
-  const handleFailure = (callId: string, error: unknown) => {
-    if (!isActiveSession(callId)) return;
-    const reason = error instanceof Error ? error.message : "WebRTC connection failed";
+  const cleanup = () => {
+    if (session) clearInterval(session.timer);
+    session = undefined;
+    webRTCService.cleanup();
+  };
 
-    const call = getCall();
-    if (call.signalingStatus === "reconnecting" || call.remoteSignalingStatus === "disconnected") {
-      deferredFailure = { callId, reason };
+  const fail = (current: Session, reason: string) => {
+    if (!isCurrent(current)) return;
+    update({ mediaRecoveryStatus: "failed", mediaRecoveryFailure: reason });
+    onFailure(current.callId, reason);
+  };
+
+  const beginRecovery = (current: Session, reason: string | null, wait: number, forced = false) => {
+    const now = performance.now();
+    if (!current.recovery) {
+      current.recovery = {
+        id: ++current.recoveryId,
+        deadline: now + RECOVERY_TIMEOUT,
+        restartAt: now + wait,
+        forced,
+        attempts: 0,
+        nextAttemptAt: now,
+        requestedAt: -Infinity,
+      };
+      update({ iceRestartAttempts: 0 });
+      if (reason) update({ mediaRecoveryFailure: reason });
+    } else {
+      current.recovery.restartAt = Math.min(current.recovery.restartAt, now + wait);
+      current.recovery.forced ||= forced;
+      if (reason) update({ mediaRecoveryFailure: reason });
+    }
+    showRecovery(current);
+  };
+
+  const showRecovery = (current: Session) => {
+    const recovery = current.recovery;
+    if (!recovery) return;
+    update({
+      mediaRecoveryStatus: !ready() ? "waiting_for_signaling" :
+        recovery.attempts > 0 || performance.now() >= recovery.restartAt ? "restarting" : "passive",
+    });
+  };
+
+  const newExchange = (current: Session, generation: number) => {
+    const exchange: Exchange = {
+      generation,
+      localApplied: false,
+      remoteApplied: false,
+      descriptionDelivery: newDelivery(),
+      candidates: new Map(),
+    };
+    current.exchange = exchange;
+    for (const old of current.incoming.keys()) {
+      if (old < generation) current.incoming.delete(old);
+    }
+    if (generation > 1 && current.recovery) {
+      current.recovery.attempts++;
+      current.recovery.nextAttemptAt = performance.now() + RESTART_TIMEOUT;
+    }
+    update({
+      negotiationGeneration: generation,
+      iceRestartAttempts: current.recovery?.attempts ?? 0,
+    });
+    return exchange;
+  };
+
+  const observe = (current: Session, pc: RTCPeerConnection) => {
+    if (!isCurrent(current)) return;
+    update({
+      mediaConnectionState: pc.connectionState,
+      iceConnectionState: pc.iceConnectionState,
+      sdpSignalingState: pc.signalingState,
+    });
+    if (pc.connectionState === "closed" || pc.iceConnectionState === "closed") {
+      fail(current, "Peer connection closed unexpectedly");
       return;
     }
-
-    onFailure(callId, reason);
-  };
-
-  const onSignalingReady = () => {
-    if (!signalingReady() || !deferredFailure) return;
-    const failure = deferredFailure;
-    deferredFailure = null;
-    if (webRTCService.getPeerConnection()?.connectionState !== "connected") {
-      handleFailure(failure.callId, new Error(failure.reason));
+    if (isHealthy(pc)) {
+      current.initialDeadline = Infinity;
+      update({ status: "connected", connectedAt: getCall().connectedAt ?? new Date().toISOString() });
+    } else if (pc.iceConnectionState === "failed" || pc.connectionState === "failed") {
+      beginRecovery(current, "WebRTC connectivity failed", 0);
+    } else if (pc.iceConnectionState === "disconnected" || pc.connectionState === "disconnected") {
+      beginRecovery(current, null, PASSIVE_WAIT);
     }
+    kick(current);
   };
 
-  const startConnectionTimeout = (callId: string) => {
-    clearConnectionTimeout();
-
-    connectionTimeout = setTimeout(() => {
-      connectionTimeout = null;
-
-      if (!isActiveSession(callId)) return;
-
-      const pc = webRTCService.getPeerConnection();
-
-      if (pc?.connectionState === "connected") return;
-
-      handleFailure(callId, new Error("Call connection timed out"));
-    }, CONNECTION_TIMEOUT);
-  };
-
-  const startReconnectionTimeout = (callId: string) => {
-    if (reconnectionTimeout !== null) return;
-
-    reconnectionTimeout = setTimeout(() => {
-      reconnectionTimeout = null;
-
-      if (!isActiveSession(callId)) return;
-
-      const pc = webRTCService.getPeerConnection();
-
-      if (pc?.connectionState === "connected") return;
-
-      handleFailure(callId, new Error("Unable to restore call connection"));
-    }, RECONNECTION_TIMEOUT);
-  };
-
-  // Prepare a new WebRTC session
-  const prepareSession = (callId: string) => {
-    if (!isCurrentCall(callId)) return false;
-
-    if (activeCallId !== callId) {
-      clearAllTimeouts();
-
-      webRTCService.closePeerConnection();
-
-      activeCallId = callId;
-
-      startConnectionTimeout(callId);
-    }
-
-    return true;
-  };
-
-  // Initialize microphone and peer connection
-  const initializeWebRTC = async (callId: string) => {
-    if (!isActiveSession(callId)) return null;
-
+  const ensurePeer = async (current: Session) => {
+    if (current.pc) return current.pc;
     await webRTCService.initializeLocalStream();
-
-    if (!isActiveSession(callId)) return null;
-
+    if (!isCurrent(current)) return;
     const pc = webRTCService.createPeerConnection();
-    store.dispatch(setCall({ mediaConnectionState: pc.connectionState }));
-
-    // Send locally generated ICE candidates
+    current.pc = pc;
+    const onState = () => observe(current, pc);
+    pc.onconnectionstatechange = onState;
+    pc.oniceconnectionstatechange = onState;
+    pc.onsignalingstatechange = onState;
     webRTCService.setOnIceCandidate((candidate) => {
-      if (!isActiveSession(callId)) return;
-      if (!signalingReady()) return;
+      const exchange = current.exchange;
+      if (!isCurrent(current) || !exchange?.local) return;
 
-      socket.emit("call:ice-candidate", {
-        callId,
-        candidate,
-      });
-    });
-
-    // Monitor actual WebRTC connection state
-
-    pc.onconnectionstatechange = () => {
-      if (!isActiveSession(callId)) return;
-
-      const connectionState = pc.connectionState;
-
-      store.dispatch(setCall({ mediaConnectionState: connectionState }));
-      console.log("WebRTC connection state:", connectionState);
-
-      switch (connectionState) {
-        case "new":
-        case "connecting":
-          break;
-
-        case "connected":
-          clearAllTimeouts();
-          deferredFailure = null;
-
-          store.dispatch(
-            setCall({
-              status: "connected",
-              connectedAt: getCall().connectedAt ?? new Date().toISOString(),
-            }),
-          );
-
-          break;
-
-        case "disconnected":
-          if (getCall().status === "connected") {
-            startReconnectionTimeout(callId);
-          }
-
-          break;
-
-        case "failed":
-          handleFailure(callId, new Error("Peer connection failed"));
-
-          break;
-
-        case "closed":
-          handleFailure(
-            callId,
-            new Error("Peer connection closed unexpectedly"),
-          );
-
-          break;
+      const fragment = username(candidate);
+      if (fragment && !hasUsername(exchange.local.sdp, fragment)) return;
+      if (!fragment && exchange.generation > 1) {
+        // Older browsers may omit the fragment. Only relay candidates already
+        // represented in the local SDP for this exchange.
+        const localSdp = pc.localDescription?.sdp;
+        const localFragment = /^a=ice-ufrag:(.+)$/m.exec(exchange.local.sdp)?.[1];
+        if (!localSdp || !localFragment || !hasUsername(localSdp, localFragment) ||
+          !candidate.candidate || !localSdp.split(/\r?\n/).includes("a=" + candidate.candidate)) return;
       }
-    };
 
+      const key = candidateKey(candidate);
+      if (!exchange.candidates.has(key) && exchange.candidates.size < MAX_CANDIDATES) {
+        exchange.candidates.set(key, { candidate, delivery: newDelivery() });
+        kick(current);
+      }
+    });
+    onState();
     return pc;
   };
 
-  const clearConnectionTimeout = () => {
-    if (connectionTimeout !== null) {
-      clearTimeout(connectionTimeout);
-      connectionTimeout = null;
+  const send = (
+    current: Session,
+    exchange: Exchange,
+    event: string,
+    data: object,
+    delivery: Delivery,
+  ) => {
+    const socketId = socket.id;
+    if (!socketId || delivery.acknowledged || delivery.pending?.socketId === socketId ||
+      delivery.attempts >= MAX_DELIVERIES) return;
+
+    const pending = { socketId };
+    delivery.pending = pending;
+    delivery.attempts++;
+    socket.timeout(ACK_TIMEOUT).emit(
+      event, { callId: current.callId, generation: exchange.generation, ...data },
+      (error: Error | null, ack?: MediaAck) => {
+        if (!isCurrent(current) || current.exchange !== exchange ||
+          socket.id !== socketId || delivery.pending !== pending) return;
+        delivery.pending = undefined;
+        if (!error && ack?.success) {
+          delivery.acknowledged = true;
+          kick(current);
+        } else if (!error && ack?.success === false && ack.reason !== "signaling_unavailable") {
+          // A newer offer may already be on its way to this receiver.
+          delivery.attempts = MAX_DELIVERIES;
+          update({ mediaRecoveryFailure: ack.reason });
+        }
+      },
+    );
+  };
+
+  const publish = (current: Session, exchange: Exchange) => {
+    if (!ready() || !exchange.localApplied || !exchange.local) return;
+    const type = exchange.local.type;
+    send(current, exchange, "call:" + type, { [type]: exchange.local }, exchange.descriptionDelivery);
+    if (!exchange.descriptionDelivery.acknowledged) return;
+    for (const { candidate, delivery } of exchange.candidates.values()) {
+      send(current, exchange, "call:ice-candidate", { candidate }, delivery);
     }
   };
 
-  const clearReconnectionTimeout = () => {
-    if (reconnectionTimeout !== null) {
-      clearTimeout(reconnectionTimeout);
-      reconnectionTimeout = null;
+  const createOffer = async (current: Session, restart: boolean) => {
+    const pc = await ensurePeer(current);
+    if (!pc || !isCurrent(current) || !ready()) return;
+    if (pc.signalingState === "have-local-offer") {
+      await pc.setLocalDescription({ type: "rollback" });
+      if (!isCurrent(current) || !ready()) return;
+    }
+
+    const exchange = newExchange(current, (current.exchange?.generation ?? 0) + 1);
+    if (restart) {
+      pc.restartIce();
+      console.info("Starting ICE restart", { callId: current.callId, generation: exchange.generation });
+    }
+    const offer = await pc.createOffer();
+    if (!isCurrent(current)) return;
+    if (!isDescription(offer, "offer")) throw new Error("Invalid local offer");
+    exchange.local = offer;
+    await pc.setLocalDescription(offer);
+    if (isCurrent(current)) exchange.localApplied = true;
+  };
+
+  const answerOffer = async (current: Session, { generation, offer }: Offer) => {
+    const pc = await ensurePeer(current);
+    if (!pc || !isCurrent(current) || !ready()) return;
+    if (current.offer?.generation !== generation) return;
+    current.offer = undefined;
+    if (generation > 1) beginRecovery(current, null, 0, true);
+    const exchange = newExchange(current, generation);
+    exchange.remote = offer;
+    await pc.setRemoteDescription(offer);
+    if (!isCurrent(current)) return;
+    exchange.remoteApplied = true;
+    const answer = await pc.createAnswer();
+    if (!isCurrent(current)) return;
+    if (!isDescription(answer, "answer")) throw new Error("Invalid local answer");
+    exchange.local = answer;
+    await pc.setLocalDescription(answer);
+    if (isCurrent(current)) exchange.localApplied = true;
+  };
+
+  const applyRemote = async (current: Session, exchange: Exchange) => {
+    const pc = current.pc;
+    if (!pc || !exchange.remote) return;
+    if (!exchange.remoteApplied) {
+      await pc.setRemoteDescription(exchange.remote);
+      if (!isCurrent(current)) return;
+      exchange.remoteApplied = true;
+    }
+    const candidates = current.incoming.get(exchange.generation);
+    if (!candidates) return;
+    for (const entry of candidates.values()) {
+      if (!isCurrent(current) || !ready()) return;
+      if (entry.applied) continue;
+      entry.applied = true;
+      const fragment = username(entry.candidate);
+      if (fragment && !hasUsername(exchange.remote.sdp, fragment)) continue;
+      try {
+        await pc.addIceCandidate(entry.candidate);
+      } catch (error) {
+        if (isCurrent(current)) console.warn("Could not apply ICE candidate", { generation: exchange.generation, error });
+      }
     }
   };
 
-  const clearAllTimeouts = () => {
-    clearConnectionTimeout();
-    clearReconnectionTimeout();
-  };
-  const onAccepted = async (callId: string) => {
-    if (getCall().direction !== "outgoing") return;
-    if (!prepareSession(callId)) return;
+  const drive = async (current: Session) => {
+    const now = performance.now();
+    const healthy = isHealthy(current.pc);
+    if (current.recovery && now >= current.recovery.deadline) {
+      fail(current, "Media recovery deadline expired");
+      return;
+    }
+    if (healthy && current.recovery && !current.recovery.attempts && !current.recovery.forced) {
+      current.recovery = undefined;
+      update({ mediaRecoveryStatus: "idle" });
+    }
+    showRecovery(current);
+    if (!ready()) return;
 
-    try {
-      const pc = await initializeWebRTC(callId);
+    if (current.offer && !current.caller) {
+      if (current.offer.generation > (current.exchange?.generation ?? 0)) {
+        if ((current.recovery?.attempts ?? 0) >= MAX_RESTARTS) {
+          fail(current, "ICE restart attempts exhausted");
+          return;
+        }
+        await answerOffer(current, current.offer);
+      } else {
+        current.offer = undefined;
+      }
+    } else if (!current.exchange && current.caller) {
+      await createOffer(current, false);
+    }
+    if (!isCurrent(current) || !ready()) return;
 
-      if (!pc || !isActiveSession(callId)) return;
+    const exchange = current.exchange;
+    if (exchange && !exchange.invalid) {
+      await applyRemote(current, exchange);
+      if (!isCurrent(current) || !ready()) return;
+      publish(current, exchange);
+      if (exchange.remoteApplied && exchange.descriptionDelivery.acknowledged) {
+        exchange.completeAt ??= performance.now();
+      }
+    }
 
-      const offer = await webRTCService.createOffer();
-
-      if (!isActiveSession(callId)) return;
-
-      if (!signalingReady()) return;
-      socket.emit("call:offer", {
-        callId,
-        offer,
+    const recovery = current.recovery;
+    const time = performance.now();
+    if (time >= current.syncAt && (!exchange?.completeAt || recovery)) {
+      current.syncAt = time + 3_000;
+      socket.volatile.emit("call:sync-media", { callId: current.callId, generation: exchange?.generation ?? 0 });
+    }
+    if (!recovery) return;
+    if (recovery.attempts && !exchange?.invalid && exchange?.completeAt !== undefined &&
+      time >= exchange.completeAt + SETTLE_TIME && isHealthy(current.pc)) {
+      current.recovery = undefined;
+      update({ mediaRecoveryStatus: "idle" });
+      console.info("ICE restart completed", { callId: current.callId, generation: exchange.generation });
+      return;
+    }
+    if (time < recovery.restartAt || time < recovery.nextAttemptAt) return;
+    if (recovery.attempts >= MAX_RESTARTS) {
+      fail(current, "ICE restart attempts exhausted");
+    } else if (current.caller) {
+      await createOffer(current, !!exchange);
+      if (isCurrent(current) && ready() && current.exchange) publish(current, current.exchange);
+    } else if (time - recovery.requestedAt >= 1_500) {
+      recovery.requestedAt = time;
+      socket.volatile.emit("call:request-media-recovery", {
+        callId: current.callId,
+        generation: exchange?.generation ?? 0,
+        requestId: recovery.id,
       });
-
-      console.log("SDP offer sent");
-    } catch (error) {
-      handleFailure(callId, error);
     }
   };
 
-  // RECEIVER: Receive caller's SDP offer
-  socket.on(
-    "call:offer",
-    async ({
-      callId,
-      offer,
-    }: {
-      callId: string;
-      offer: RTCSessionDescriptionInit;
-    }) => {
-      if (getCall().direction !== "incoming") return;
-      if (!prepareSession(callId)) return;
-
-      try {
-        const pc = await initializeWebRTC(callId);
-
-        if (!pc || !isActiveSession(callId)) return;
-
-        await webRTCService.setRemoteDescription(offer);
-
-        if (!isActiveSession(callId)) return;
-
-        const answer = await webRTCService.createAnswer();
-
-        if (!isActiveSession(callId)) return;
-
-        if (!signalingReady()) return;
-        socket.emit("call:answer", {
-          callId,
-          answer,
-        });
-
-        console.log("SDP answer sent");
-      } catch (error) {
-        handleFailure(callId, error);
+  // Serialize browser SDP and ICE mutations, even when events arrive during an await.
+  const kick = (current: Session) => {
+    if (!isCurrent(current)) return;
+    if (current.busy) {
+      current.queued = true;
+      return;
+    }
+    current.busy = true;
+    void drive(current).catch((error: unknown) => {
+      if (!isCurrent(current)) return;
+      const reason = error instanceof Error ? error.message : "WebRTC negotiation failed";
+      if (!current.pc || current.pc.signalingState === "closed") {
+        fail(current, reason);
+        return;
       }
-    },
-  );
-
-  // CALLER: Receive receiver's SDP answer
-  socket.on(
-    "call:answer",
-    async ({
-      callId,
-      answer,
-    }: {
-      callId: string;
-      answer: RTCSessionDescriptionInit;
-    }) => {
-      if (!isActiveSession(callId)) return;
-      if (getCall().direction !== "outgoing") return;
-
-      try {
-        await webRTCService.setRemoteDescription(answer);
-
-        console.log("Remote answer applied");
-      } catch (error) {
-        handleFailure(callId, error);
+      if (current.exchange) current.exchange.invalid = true;
+      beginRecovery(current, reason, 0, true);
+      if (current.recovery) current.recovery.nextAttemptAt = performance.now() + 1_000;
+    }).finally(() => {
+      current.busy = false;
+      if (current.queued) {
+        current.queued = false;
+        kick(current);
       }
-    },
-  );
+    });
+  };
 
-  // BOTH: Receive remote ICE candidates
-  socket.on(
-    "call:ice-candidate",
-    async ({
+  const prepareSession = (callId: string) => {
+    if (session) return;
+    const current: Session = {
       callId,
-      candidate,
-    }: {
-      callId: string;
-      candidate: RTCIceCandidateInit;
-    }) => {
-      if (!isActiveSession(callId)) return;
+      caller: getCall().direction === "outgoing",
+      incoming: new Map(),
+      initialDeadline: performance.now() + INITIAL_TIMEOUT,
+      recoveryId: 0,
+      syncAt: 0,
+      busy: false,
+      queued: false,
+      timer: setInterval(() => {
+        // The deadline also bounds browser operations that never settle.
+        if (current.recovery && performance.now() >= current.recovery.deadline) {
+          fail(current, "Media recovery deadline expired");
+        } else {
+          if (!isHealthy(current.pc) && performance.now() >= current.initialDeadline && isCurrent(current)) {
+            current.initialDeadline = Infinity;
+            beginRecovery(current, "Initial WebRTC connection timed out", 0);
+          }
+          kick(current);
+        }
+      }, 500),
+    };
+    session = current;
+    kick(current);
+  };
 
-      try {
-        await webRTCService.addIceCandidate(candidate);
-      } catch (error) {
-        console.error("ICE candidate error:", error);
+  const onSignalingReady = () => {
+    const current = session;
+    if (!current || !isCurrent(current) || !ready()) return;
+    const exchange = current.exchange;
+    if (exchange) {
+      for (const delivery of [exchange.descriptionDelivery, ...Array.from(exchange.candidates.values(), (entry) => entry.delivery)]) {
+        if (!delivery.acknowledged) {
+          delivery.pending = undefined;
+          delivery.attempts = 0;
+        }
       }
-    },
-  );
+    }
+    socket.volatile.emit("call:sync-media", { callId: current.callId, generation: exchange?.generation ?? 0 });
+    current.syncAt = performance.now() + 3_000;
+    if (current.recovery?.attempts) {
+      current.recovery.nextAttemptAt = performance.now() + RESTART_TIMEOUT;
+    }
+    kick(current);
+  };
 
-  return { cleanup, onAccepted, prepareSession, onSignalingReady };
+  const getSession = (reference: Reference) => {
+    const current = session;
+    if (current && isCurrent(current) && reference.callId === current.callId &&
+      Number.isSafeInteger(reference.generation) && reference.generation >= 0) return current;
+  };
+
+  socket.on("call:offer", (data: Offer) => {
+    const current = getSession(data);
+    if (!current || current.caller || !isDescription(data.offer, "offer") ||
+      data.generation <= Math.max(current.exchange?.generation ?? 0, current.offer?.generation ?? 0)) return;
+    current.offer = data;
+    kick(current);
+  });
+
+  socket.on("call:answer", (data: Reference & { answer: Description }) => {
+    const current = getSession(data);
+    const exchange = current?.exchange;
+    if (!current?.caller || exchange?.generation !== data.generation ||
+      exchange.remote || !isDescription(data.answer, "answer")) return;
+    exchange.remote = data.answer;
+    kick(current);
+  });
+
+  socket.on("call:ice-candidate", (data: Candidate) => {
+    const current = getSession(data);
+    if (!current || !data.generation || typeof data.candidate?.candidate !== "string") return;
+    const activeGeneration = current.exchange?.generation ?? 0;
+    if (data.generation < activeGeneration ||
+      (current.caller && data.generation !== activeGeneration)) return;
+
+    let candidates = current.incoming.get(data.generation);
+    if (!candidates) {
+      // Keep the active bucket and only the newest future bucket.
+      for (const generation of current.incoming.keys()) {
+        if (generation <= activeGeneration) continue;
+        if (generation > data.generation) return;
+        current.incoming.delete(generation);
+      }
+      candidates = new Map();
+      current.incoming.set(data.generation, candidates);
+    }
+    const key = candidateKey(data.candidate);
+    if (candidates.has(key) || candidates.size >= MAX_CANDIDATES) return;
+    candidates.set(key, { candidate: data.candidate, applied: false });
+    kick(current);
+  });
+
+  socket.on("call:request-media-recovery", (data: Reference & { requestId: number }) => {
+    const current = getSession(data);
+    if (!current?.caller || data.generation !== (current.exchange?.generation ?? 0)) return;
+    const previous = current.lastRemoteRequest;
+    if (previous?.generation === data.generation && previous.requestId >= data.requestId) return;
+    current.lastRemoteRequest = data;
+    beginRecovery(current, null, 0, true);
+    kick(current);
+  });
+
+  const simulateIceRestart = () => {
+    if (process.env.NODE_ENV !== "development" || !session || !isCurrent(session) ||
+      !isHealthy(session.pc) || session.recovery) return;
+    beginRecovery(session, null, 0, true);
+    kick(session);
+  };
+
+  return { cleanup, prepareSession, onSignalingReady, simulateIceRestart };
 };
