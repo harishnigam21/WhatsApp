@@ -1,9 +1,8 @@
 export type CallType = "audio" | "video";
 export type CallParticipant = "caller" | "receiver";
 
-export const callRecordStatuses = [
-  "ringing", "accepted", "connected", "completed", "missed", "rejected", "cancelled", "failed",
-] as const;
+export const terminalCallStatuses = ["completed", "missed", "rejected", "cancelled", "failed"] as const;
+export const callRecordStatuses = ["ringing", "accepted", "connected", ...terminalCallStatuses] as const;
 export type CallRecordStatus = (typeof callRecordStatuses)[number];
 
 export const callEndReasons = [

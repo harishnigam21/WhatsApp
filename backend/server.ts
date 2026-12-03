@@ -22,6 +22,7 @@ import { onOnlineChangeStatus } from "./socket/services/onOnlineChangeStatus";
 import { socketLogs } from "./socket/services/socketLogs";
 import { verifyUser } from "./socket/services/verifyUser";
 import { userSocketIds } from "./socket/services/userSocketIds";
+import { registerCallHistoryNotifications } from "./socket/services/callHistoryNotifications";
 import { createSocketPolicy } from "./socket/services/socketPolicy";
 import {
   handleCallSocketDisconnect,
@@ -47,6 +48,7 @@ io.engine.use((request: IncomingMessage, _response: ServerResponse, next: (error
   else next(new Error("Origin not allowed"));
 });
 export { userSocketIds };
+registerCallHistoryNotifications(io);
 const pendingOfflineUpdates = new Map<string, Date>();
 
 //verify user

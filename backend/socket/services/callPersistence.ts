@@ -1,5 +1,6 @@
 import CallRecord from "../../models/CallRecord";
 import type { CallEndReason, CallRecordStatus, CallSession } from "../../types/call.types";
+import { notifyCallHistoryUpdated } from "./callHistoryNotifications";
 
 const activeStatuses: CallRecordStatus[] = ["ringing", "accepted", "connected"];
 const predecessors: Record<CallRecordStatus, CallRecordStatus[]> = {
@@ -52,16 +53,20 @@ export const persistCallRecord = (
     try {
       if (CallRecord.db.readyState !== 1) throw new Error("MongoDB unavailable");
       await ensureIndexes();
+      let result;
       try {
-        await CallRecord.updateOne(filter, update, { upsert: true, runValidators: true });
+        result = await CallRecord.updateOne(filter, update, { upsert: true, runValidators: true });
       } catch (error) {
         if (!(error && typeof error === "object" && "code" in error && error.code === 11000 &&
           "keyPattern" in error && (error.keyPattern as { callId?: number } | undefined)?.callId === 1)) throw error;
         // The existing row is either ahead of this event or was inserted by a
         // competing predecessor. Retry the conditional update without upsert.
         if (status !== "ringing") {
-          await CallRecord.updateOne(filter, update, { runValidators: true });
+          result = await CallRecord.updateOne(filter, update, { runValidators: true });
         }
+      }
+      if (endedAt && result?.acknowledged && (result.modifiedCount || result.upsertedCount)) {
+        void notifyCallHistoryUpdated(callId, callerId, receiverId);
       }
     } catch {
       console.error("Call history write failed", { callId, status });

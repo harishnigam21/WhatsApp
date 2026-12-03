@@ -4,6 +4,7 @@ import { verifyAccessCookie } from "../middlewares/jwt/jwtVerifier";
 import { createCallRateLimiter } from "../socket/services/callRateLimiter";
 import type { AuthRequest } from "../types/AuthRequest";
 import { generateTurnCredentials } from "../utils/turnCredentials";
+import { deleteCallHistory, getCallHistory, listCallHistory } from "../controllers/CallHistory";
 
 const router = express.Router();
 const checkCallRate = createCallRateLimiter();
@@ -49,5 +50,12 @@ router.get(
     return res.json({ success: true, iceServers: [stunServer, turnServer], expiresAt });
   },
 );
+
+router.use("/history", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+}, verifyAccessCookie);
+router.get("/history", listCallHistory);
+router.route("/history/:callId").get(getCallHistory).delete(deleteCallHistory);
 
 export default router;
