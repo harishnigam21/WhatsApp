@@ -8,6 +8,7 @@ import { formatBytes } from "../../utils/formatBytes";
 import redisConnect from "../../config/redis_connect";
 import User, { IUser } from "../../models/User";
 import Conversation from "../../models/Conversation";
+import { messageSenderProfile } from "../services/messageSenderProfile";
 
 // Replace this with your actual database message service.
 
@@ -320,12 +321,11 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
         // Notify the recipient using your existing socket delivery logic.
         // Do not broadcast globally; target the authenticated recipient's
         // socket room and use the event name expected by your client.
-        if (receiverSocket) {
-          for (const socketId of receiverSocket) {
-            io.to(socketId).emit("newAttachment", {
-              messageData,
-            });
-          }
+        if (receiverSocket?.size) {
+          void messageSenderProfile(authenticatedUserId, payload.receiver_id).then((senderDetail) => {
+            const devices = userSocketIds.get(payload.receiver_id);
+            if (devices?.size) io.to([...devices]).emit("newAttachment", { messageData, senderDetail });
+          }).catch(() => console.error("Attachment notification failed"));
         }
       } catch (error) {
         console.error("File message creation failed:", error);

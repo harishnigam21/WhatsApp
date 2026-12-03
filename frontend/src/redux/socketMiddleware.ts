@@ -1,6 +1,6 @@
 import { Middleware } from "@reduxjs/toolkit";
 import { io, Socket } from "socket.io-client";
-import { setConnectionStatus } from "./slices/SocketSlice";
+import { setConnectionStatus, sendText, markTextFailed, removeText, clearOutbox, type OutgoingMessage } from "./slices/SocketSlice";
 import {
   ActiveContact,
   addActiveContact,
@@ -66,12 +66,16 @@ export const socketMiddleware: Middleware =
     if (setUser.match(action) && action.payload?._id && socketUserId &&
       action.payload._id !== socketUserId) {
       disconnectSocket();
+      store.dispatch(clearOutbox());
     }
     if (action.type === "socket/connect") {
       const userId = action.payload;
 
       if (!userId) return next(action);
-      if (socketUserId && socketUserId !== userId) disconnectSocket();
+      if (socketUserId && socketUserId !== userId) {
+        disconnectSocket();
+        store.dispatch(clearOutbox());
+      }
       iceConfigurationService.setUser(userId);
       if (!socket) {
         socketUserId = userId;
@@ -113,6 +117,7 @@ export const socketMiddleware: Middleware =
             store.dispatch(
               addReceiverMessage({
                 data: data.messageData!,
+                sender: data.senderDetail,
               }),
             );
           },
@@ -132,6 +137,7 @@ export const socketMiddleware: Middleware =
             store.dispatch(
               addReceiverMessage({
                 data: data.messageData!,
+                sender: data.senderDetail,
               }),
             );
           },
@@ -238,6 +244,31 @@ export const socketMiddleware: Middleware =
     }
 
     //Request via socket
+    if (sendText.match(action)) {
+      const item = action.payload;
+      const outbox = () => (store.getState() as { socket: { outbox: Record<string, OutgoingMessage> } }).socket.outbox;
+      const previous = outbox()[item.id];
+      if (previous?.status === "sending") return;
+      if (previous && (previous.receiverId !== item.receiverId || previous.content !== item.content)) return;
+      const result = next(action);
+      const connection = socket;
+      if (!connection?.connected) {
+        store.dispatch(markTextFailed(item.id));
+        return result;
+      }
+      connection.volatile.timeout(8000).emit("sendMessage", {
+        receiver_id: item.receiverId, content: item.content, clientMessageId: item.id,
+      }, (error: Error | null, ack?: { sendMessage?: { success: boolean; messageData?: MessageType } }) => {
+        if (socket !== connection || !outbox()[item.id]) return;
+        if (error || !ack?.sendMessage?.success || !ack.sendMessage.messageData) {
+          store.dispatch(markTextFailed(item.id));
+          return;
+        }
+        store.dispatch(addSenderMessage({ data: ack.sendMessage.messageData }));
+        store.dispatch(removeText(item.id));
+      });
+      return result;
+    }
     if (action.type === "socket/sendSocketRequest") {
       if (!socket?.connected) {
         console.log("Socket is not connected");
@@ -297,6 +328,7 @@ export const socketMiddleware: Middleware =
     if (action.type === "socket/disconnect" ||
       (setLoginStatus.match(action) && action.payload === "unauthenticated")) {
       disconnectSocket();
+      store.dispatch(clearOutbox());
     }
 
     if (simulateIceRestart.match(action)) {

@@ -1,6 +1,11 @@
 import { useUnFocus } from "@/hooks/useUnFocus";
-import EmojiPicker, { Theme, type EmojiClickData } from "emoji-picker-react";
+import type { EmojiClickData } from "emoji-picker-react";
+import dynamic from "next/dynamic";
 import { useRef } from "react";
+const EmojiPicker = dynamic(() => import("emoji-picker-react").then(({ default: Picker, Theme }) =>
+  function DarkPicker({ onEmojiClick }: { onEmojiClick: (event: EmojiClickData) => void }) {
+    return <Picker theme={Theme.DARK} onEmojiClick={onEmojiClick} />;
+  }), { ssr: false, loading: () => <p className="p-3">Loading emojis…</p> });
 
 interface EmojiProps {
   setMessage: React.Dispatch<React.SetStateAction<string>>;
@@ -22,7 +27,7 @@ export default function Emoji({
   return (
     showPicker && (
       <div ref={emojiRef} className="absolute bottom-0 left-5">
-        <EmojiPicker theme={Theme.DARK} onEmojiClick={onEmojiClick} />
+        <EmojiPicker onEmojiClick={onEmojiClick} />
       </div>
     )
   );

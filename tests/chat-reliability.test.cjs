@@ -1,0 +1,65 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const Module = require("node:module");
+const { randomUUID } = require("node:crypto");
+const { deferred } = require("./support.cjs");
+const mongoose = require("../backend/node_modules/mongoose");
+const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
+const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
+
+test("chat pagination validates limits and encodes both parts of its ordering key", () => {
+  const date = new Date("2026-12-03T12:00:00.000Z");
+  const id = new mongoose.Types.ObjectId();
+  const cursor = encodeChatCursor({ createdAt: date, _id: id });
+  assert.deepEqual(parseChatPage("20", cursor), { limit: 20, cursor: { date, id } });
+  assert.deepEqual(parseChatPage(undefined, date.toISOString()), { limit: 20, cursor: { date, id: null } });
+  for (const limit of ["51", "0", ["20"], "1.5"]) assert.equal(parseChatPage(limit, cursor), null);
+  assert.equal(parseChatPage("20", "invalid"), null);
+});
+
+test("concurrent refresh consumers share the request and each receive a readable response", async (t) => {
+  const pending = deferred();
+  const fetch = t.mock.method(globalThis, "fetch", () => pending.promise);
+  const first = refreshAccessToken();
+  const second = refreshAccessToken();
+  assert.equal(fetch.mock.callCount(), 1);
+  pending.resolve(Response.json({ success: true }));
+  const responses = await Promise.all([first, second]);
+  assert.deepEqual(await Promise.all(responses.map((response) => response.json())), [{ success: true }, { success: true }]);
+});
+
+test("a lost text acknowledgement can be retried with the same message ID", async (t) => {
+  const sender = new mongoose.Types.ObjectId().toString();
+  const receiver = new mongoose.Types.ObjectId().toString();
+  let handler;
+  let saved;
+  let commits = 0;
+  const originalLoad = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("sendMessage.ts")) {
+      if (name === "../../models/Message") return {
+        init: async () => {},
+        findOne: async () => saved,
+        create: async ([item]) => [saved = { ...item, _id: new mongoose.Types.ObjectId(), createdAt: new Date() }],
+      };
+      if (name === "../../models/Conversation") return { updateOne: async () => { commits++; } };
+      if (name === "../../models/NotDelivered") return { create: async () => {} };
+    }
+    return originalLoad.call(this, name, parent, ...args);
+  });
+  t.mock.method(mongoose.connection, "transaction", (work) => work({}));
+  const { sendMessage } = require("../backend/socket/handlers/sendMessage.ts");
+  sendMessage({}, { data: { userId: sender }, on: (_, listener) => { handler = listener; } });
+  const payload = { receiver_id: receiver, content: "hello", clientMessageId: randomUUID() };
+  let acknowledgement;
+  await handler(payload, undefined);
+  await handler(payload, (data) => { acknowledgement = data.sendMessage; });
+  assert.equal(commits, 1);
+  assert.equal(acknowledgement.success, true);
+  assert.equal(acknowledgement.messageData._id, saved._id);
+  await handler({ ...payload, content: "different" }, (data) => { acknowledgement = data.sendMessage; });
+  assert.equal(acknowledgement.success, false);
+  assert.equal(commits, 1);
+});

@@ -4,7 +4,7 @@ import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "@/redux/Store";
-import { setLoginStatus, setUser } from "@/redux/slices/UserSlice";
+import { setLoginStatus } from "@/redux/slices/UserSlice";
 import { refreshAccessToken, requestAuthenticatedApi } from "@/utils/authenticatedApi";
 
 export type ApiResponse<T> = {
@@ -84,17 +84,11 @@ const useApi = <T = unknown>() => {
         }
         if (
           response.status === 401 &&
-          modResponse.issue == "token expired" &&
+          (modResponse.issue === "token expired" || (redirect && !url.startsWith("api/auth/"))) &&
           retry
         ) {
-          try {
-            const refreshRes = await refreshAccessToken();
-
-            if (!refreshRes.ok) throw new Error("Refresh failed");
-
-            const refreshData = await refreshRes.json();
-            if (refreshData.data?._id) dispatch(setUser(refreshData.data));
-            dispatch(setLoginStatus("authenticated"));
+          const refreshRes = await refreshAccessToken();
+          if (refreshRes.ok) {
             return await sendRequest(
               url,
               method,
@@ -103,18 +97,11 @@ const useApi = <T = unknown>() => {
               redirect,
               false,
             );
-          } catch (err) {
-            console.error(err);
-            dispatch(setLoginStatus("unauthenticated"));
-            router.push("/login");
-
-            return {
-              success: false,
-              data: null,
-              status: 403,
-              error: "Session expired",
-            };
           }
+          const expired = [401, 403].includes(refreshRes.status);
+          if (redirect && expired) handleGlobalStatus(401);
+          return { success: false, data: null, status: expired ? 401 : 503,
+            error: expired ? "Session expired" : "Could not refresh your session. Please retry." };
         }
 
         if (redirect) handleGlobalStatus(response.status);

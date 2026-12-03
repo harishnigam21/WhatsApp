@@ -40,6 +40,9 @@ test("server installs listeners before reconciliation and fences offline writes 
     } },
     "./socket/services/socketLogs": { socketLogs() {} },
     "./socket/services/verifyUser": { verifyUser() {} },
+    "./socket/services/chatPresence": { notifyChatPresence(_io, userId, online, lastSeen) {
+      messages.push({ event: online ? "joinedUser" : "getOfflineUser", data: { userId, lastSeen } });
+    } },
     "./socket/handlers/sendMessage": { sendMessage: register("sendMessage") },
     "./socket/handlers/seenAll": { seenAll: register("seenAll") },
     "./socket/handlers/markSeen": { markSeen: register("seen") },

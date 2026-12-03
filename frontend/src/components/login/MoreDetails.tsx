@@ -37,13 +37,19 @@ export default function MoreDetails({
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
   useEffect(() => {
     if (Pic instanceof File) {
-      setPicPreview(URL.createObjectURL(Pic));
+      const url = URL.createObjectURL(Pic);
+      setPicPreview(url);
+      return () => URL.revokeObjectURL(url);
     }
+    setPicPreview(null);
   }, [Pic]);
   useEffect(() => {
     if (Banner instanceof File) {
-      setBannerPreview(URL.createObjectURL(Banner));
+      const url = URL.createObjectURL(Banner);
+      setBannerPreview(url);
+      return () => URL.revokeObjectURL(url);
     }
+    setBannerPreview(null);
   }, [Banner]);
   return (
     <section className="w-full h-full flex flex-col grow">

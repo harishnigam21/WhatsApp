@@ -171,12 +171,9 @@ export class IceConfigurationService {
     let response = await request();
     signal.throwIfAborted();
     if (response.status === 401) {
-      try {
-        const refreshed = await refreshAccessToken(signal);
-        if (!refreshed.ok) throw new IceAuthenticationError();
-      } catch {
-        throw new IceAuthenticationError();
-      }
+      const refreshed = await refreshAccessToken(signal);
+      if ([401, 403].includes(refreshed.status)) throw new IceAuthenticationError();
+      if (!refreshed.ok) throw new Error("Could not refresh your session");
       signal.throwIfAborted();
       response = await request();
     }

@@ -15,23 +15,19 @@ export async function serverFetch<T>(
   if (!headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
 
-  let response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_HOST}/${url}`, {
-    method,
-    headers,
-    credentials: "include",
-    body: body instanceof FormData ? body : body ? JSON.stringify(body) : null,
-  });
-  const modResponse = await response.json();
+  const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_HOST}/${url}`, {
+    method, headers, cache: "no-store", signal: AbortSignal.timeout(8000),
+    credentials: "include", body: body instanceof FormData ? body : body ? JSON.stringify(body) : null,
+  }).catch(() => null);
+  if (!response) return { success: false, data: null, status: 503 };
+  const modResponse = await response.json().catch(() => null);
   if (response.ok) {
+    if (!modResponse) return { success: false, data: null, status: 503 };
     return { success: true, data: modResponse, status: response.status };
   }
-  if (!jwt && modResponse.issue && modResponse.issue == "not verified") {
+  if (!jwt && modResponse?.issue === "not verified") {
     redirect("/login");
   }
 
-  if (!response.ok) {
-    return { success: false, data: null, status: response.status };
-  }
-  const data = await response.json();
-  return { success: true, data, status: response.status };
+  return { success: false, data: null, status: response.status };
 }

@@ -3,25 +3,27 @@ import { AuthRequest } from "../types/AuthRequest";
 import Message from "../models/Message";
 import User from "../models/User";
 import { getServerError } from "../utils/serverError";
-import { io, userSocketIds } from "../server";
+import { userSocketIds } from "../socket/services/userSocketIds";
 import mongoose from "mongoose";
 import redisConnect from "../config/redis_connect";
 import Contacts from "../models/Contacts";
-import Conversation from "../models/Conversation";
+import { parseChatPage, encodeChatCursor } from "./chatPagination";
 
 export const getChat = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { cursor, limit } = req.query as { cursor: string; limit: number };
-    //TODO:Check for user in their contact
-    const lm = limit ? limit : 20;
+    const page = parseChatPage(req.query.limit, req.query.cursor);
+    if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id) || !page) {
+      return res.status(400).json({ message: "Invalid chat ID or pagination parameters" });
+    }
+    const { limit, cursor } = page;
     let user = null;
     const getUser = await redisConnect.get(`WhatsAppUserInfo-${id}`);
     if (getUser) {
       user = JSON.parse(getUser);
     } else {
       const userDetail = await User.findById(id)
-        .select("name pic banner phone phoneCode bio lastSeen")
+        .select("name pic banner phone phoneCode fullPhone bio lastSeen")
         .lean();
       if (userDetail) {
         user = userDetail;
@@ -41,50 +43,17 @@ export const getChat = async (req: AuthRequest, res: Response) => {
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
     const targetId = new mongoose.Types.ObjectId(user._id);
-    if (!cursor) {
-      const sender = currentUserId.toString();
-      const receiver = targetId.toString();
-      const sortedParticipants: any[] = [sender, receiver].sort();
-
-      await Conversation.findOneAndUpdate(
-        { participants: sortedParticipants },
-        {
-          $setOnInsert: {
-            participants: sortedParticipants,
-          },
-        },
-        { upsert: true, returnDocument: "after" },
-      ).lean();
-
-      const receiverSocket = userSocketIds.get(receiver);
-      if (receiverSocket) {
-        const sender = req.user!;
-        const isInContact = await Contacts.findOne({
-          userId: targetId,
-          fullPhone: req.user!.fullPhone,
-        });
-        for (const socketId of receiverSocket) {
-          io.to(socketId).emit("newConversation", {
-            user: {
-              _id: sender._id,
-              name: isInContact ? isInContact.name : sender.fullPhone,
-              pic: isInContact ? sender.pic : null,
-              lastSeen: sender.lastSeen,
-              unread: 0,
-              fullPhone: sender.fullPhone,
-            },
-          });
-        }
-      }
-    }
-    const isInContact = await Contacts.findOne({
+    const isInContact = !cursor && await Contacts.findOne({
       userId: currentUserId,
       fullPhone: user.fullPhone,
     });
     const messages = await Message.aggregate([
       {
         $match: {
-          ...(cursor && { createdAt: { $lte: new Date(cursor) } }),
+          ...(cursor && (cursor.id ? { $and: [{ $or: [
+            { createdAt: { $lt: cursor.date } },
+            { createdAt: cursor.date, _id: { $lt: cursor.id } },
+          ] }] } : { createdAt: { $lte: cursor.date } })),
           deletedForEveryone: false,
           inTrash: { $nin: [currentUserId] },
           $or: [
@@ -95,13 +64,10 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       },
 
       {
-        $sort: { createdAt: -1 },
+        $sort: { createdAt: -1, _id: -1 },
       },
       {
-        $limit: lm + 1,
-      },
-      {
-        $sort: { createdAt: 1 },
+        $limit: limit + 1,
       },
       {
         $addFields: {
@@ -142,11 +108,9 @@ export const getChat = async (req: AuthRequest, res: Response) => {
         },
       },
     ]);
-    let nextCursor = null;
-    if (messages.length > lm) {
-      const temp = messages.shift();
-      nextCursor = (temp.createdAt as Date).toISOString();
-    }
+    const nextCursor = messages.length > limit ? encodeChatCursor(messages[limit - 1]) : null;
+    if (nextCursor) messages.pop();
+    messages.reverse();
     const status = userSocketIds.has(id);
     const data = cursor
       ? { messages, next: nextCursor }

@@ -1,7 +1,7 @@
 import express from "express";
 import http, { type IncomingMessage, type ServerResponse } from "http";
 import cors from "cors";
-import connectDB from "./DB/DBConnection";
+import connectDB, { dependenciesReady } from "./DB/DBConnection";
 import Auth from "./routes/Auth";
 import Message from "./routes/Message";
 import Users from "./routes/Users";
@@ -24,6 +24,7 @@ import { verifyUser } from "./socket/services/verifyUser";
 import { userSocketIds } from "./socket/services/userSocketIds";
 import { registerCallHistoryNotifications } from "./socket/services/callHistoryNotifications";
 import { createSocketPolicy } from "./socket/services/socketPolicy";
+import { notifyChatPresence } from "./socket/services/chatPresence";
 import {
   handleCallSocketDisconnect,
   registerCallHandlers,
@@ -61,6 +62,7 @@ socketLogs(io);
 io.on("connection", (socket) => {
   const userId = socket.data.userId as string;
   if (!userId) return;
+  const firstDevice = !userSocketIds.has(userId);
   console.log("User Connected", userId);
   if (!userSocketIds.has(userId)) {
     userSocketIds.set(userId, new Set());
@@ -94,8 +96,6 @@ io.on("connection", (socket) => {
     } catch (error) {
       console.error("Call disconnect handling failed:", error);
     }
-    io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
-
     if (isOffline) {
       try {
         await User.findByIdAndUpdate(userId, {
@@ -108,7 +108,7 @@ io.on("connection", (socket) => {
         if (pendingOfflineUpdates.get(userId) === newDate) {
           pendingOfflineUpdates.delete(userId);
           if (!userSocketIds.has(userId)) {
-            io.emit("getOfflineUser", { userId, lastSeen: newDate });
+            void notifyChatPresence(io, userId, false, newDate);
           }
         }
       }
@@ -122,8 +122,7 @@ io.on("connection", (socket) => {
     });
   });
 
-  io.emit("getOnlineUsers", Array.from(userSocketIds.keys()));
-  io.emit("joinedUser", { userId });
+  if (firstDevice) void notifyChatPresence(io, userId, true);
   void onOnlineChangeStatus(userId, io).catch((error: unknown) => {
     console.error("Message reconciliation failed:", error);
   });
@@ -132,6 +131,14 @@ io.on("connection", (socket) => {
 //middleware's
 app.use(credentials);
 app.use(cors(corsOptions));
+app.get("/ready", (_req, res) => {
+  const ready = dependenciesReady();
+  res.set("Cache-Control", "no-store").status(ready ? 200 : 503).json({ ready });
+});
+app.use("/api", (_req, res, next) => {
+  if (!dependenciesReady()) return res.status(503).json({ message: "Service temporarily unavailable" });
+  next();
+});
 //currently not using this, switched to multer
 // app.use(express.json({ limit: "50mb" }));
 app.use(express.json());

@@ -70,6 +70,8 @@ async function handler(
     });
 
     const responseHeaders = new Headers();
+    const retryAfter = response.headers.get("Retry-After");
+    if (retryAfter) responseHeaders.set("Retry-After", retryAfter);
     if (usesCallCookie) responseHeaders.set("Cache-Control", "no-store");
     const contentTypeRes = response.headers.get("Content-Type");
     if (contentTypeRes) {

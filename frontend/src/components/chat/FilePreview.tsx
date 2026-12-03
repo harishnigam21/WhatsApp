@@ -1,6 +1,9 @@
+"use client";
+
 import React, { SetStateAction } from "react";
-import WordViewer from "./WordViewer";
+import dynamic from "next/dynamic";
 import { X } from "lucide-react";
+const WordViewer = dynamic(() => import("./WordViewer"), { ssr: false, loading: () => <p>Loading preview…</p> });
 
 export interface FileItem {
   name: string;

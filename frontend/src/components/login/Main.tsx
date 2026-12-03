@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Welcome from "./Welcome";
 import NumberVerify from "./NumberVerify";
 import useApi from "@/hooks/useApi";
@@ -22,6 +22,8 @@ import { FirebaseError } from "firebase/app";
 
 export default function Main() {
   const [sendOTPLoading, setSendOTPLoading] = useState<boolean>(false);
+  const otpSending = useRef(false);
+  const resendAfter = useRef(0);
   const [loginLoading, setLoginLoading] = useState<boolean>(false);
   const { sendRequest: saveInfoRequest, loading: saveInfoLoading } = useApi();
   const { sendRequest: loginRequest } = useApi();
@@ -85,7 +87,12 @@ export default function Main() {
 
   //handleSendOTP new
   const handleSendOTP = async () => {
-    if (sendOTPLoading) return;
+    if (otpSending.current) return;
+    if (Date.now() < resendAfter.current) {
+      toast.error("Please wait before requesting another code.");
+      return;
+    }
+    otpSending.current = true;
     setSendOTPLoading(true);
     try {
       if (!countryCode) {
@@ -108,6 +115,7 @@ export default function Main() {
         appVerifier,
       );
       setConfirmationResult(result);
+      resendAfter.current = Date.now() + 30_000;
       setVerifyOTP(true);
       setTimerStatus("start");
       setTimer(30);
@@ -123,6 +131,7 @@ export default function Main() {
       console.log("Error sending OTP");
       toast.error(msg);
     } finally {
+      otpSending.current = false;
       setSendOTPLoading(false);
     }
   };

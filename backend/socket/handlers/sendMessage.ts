@@ -1,108 +1,82 @@
-import type { Server, Socket } from "socket.io";
+﻿import type { Server, Socket } from "socket.io";
+import mongoose from "mongoose";
 import NotDelivered from "../../models/NotDelivered";
 import Message from "../../models/Message";
-import { userSocketIds } from "../services/userSocketIds";
 import Conversation from "../../models/Conversation";
+import { messageSenderProfile } from "../services/messageSenderProfile";
+import { userSocketIds } from "../services/userSocketIds";
 
 export function sendMessage(io: Server, socket: Socket) {
-  const authenticatedUserId = socket.data.userId as string | undefined;
-  if (!authenticatedUserId) {
-    throw new Error("Unauthenticated socket connection");
-  }
+  const sender = socket.data.userId as string;
+  if (!sender) throw new Error("Unauthenticated socket connection");
+
   socket.on("sendMessage", async (data, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : undefined;
+    const rawReceiver = data?.receiver_id;
+    const content = typeof data?.content === "string" ? data.content.trim() : "";
+    const clientMessageId = data?.clientMessageId;
+    if (typeof rawReceiver !== "string" || !mongoose.isObjectIdOrHexString(rawReceiver) ||
+      !content || content.length > 5000 || (clientMessageId !== undefined &&
+        (typeof clientMessageId !== "string" || !/^[a-f0-9-]{36}$/i.test(clientMessageId)))) {
+      reply?.({ sendMessage: { success: false, message: "Invalid message" } });
+      return;
+    }
+    const receiver = rawReceiver.toLowerCase();
+
     try {
-      const { receiver_id, content } = data;
-      const sender_id = authenticatedUserId;
-      if (sender_id !== authenticatedUserId) {
-        return acknowledge?.({
-          sendMessage: {
-            success: false,
-            message: "You are not valid user to send message",
-          },
-        });
-      }
-      const RecStr = receiver_id.toString();
-      const senStr = sender_id.toString();
-      const receiverSocket = userSocketIds.get(receiver_id);
-      const message = await Message.create({
-        sender_id,
-        receiver_id,
-        content,
-        seen: receiverSocket ? "semiseen" : "unseen",
-      });
-
-      const sortedParticipants = [senStr, RecStr].sort();
-      await Promise.all([
-        senStr === RecStr
-          ? Conversation.findOneAndUpdate(
-              { participants: sortedParticipants },
-              {
-                $set: {
-                  [`lastMessage.${senStr}`]: message._id,
-                },
-                $setOnInsert: {
-                  participants: sortedParticipants,
-                  [`unreadCounts.${sender_id}`]: [],
-                },
+      if (clientMessageId) await Message.init();
+      const key = { sender_id: sender, clientMessageId };
+      const peerDevices = userSocketIds.get(receiver);
+      const participants = [sender, receiver].sort().map((id) => new mongoose.Types.ObjectId(id));
+      const existing = clientMessageId ? await Message.findOne(key) : null;
+      let created = false;
+      let message = existing;
+      if (!message) {
+        try {
+          message = await mongoose.connection.transaction(async (session) => {
+            const [saved] = await Message.create([{
+              sender_id: sender, receiver_id: receiver, content, clientMessageId,
+              seen: sender === receiver ? "seen" : peerDevices?.size ? "semiseen" : "unseen",
+            }], { session });
+            await Conversation.updateOne({ participants }, {
+              $set: {
+                [`lastMessage.${sender}`]: saved._id,
+                [`lastMessage.${receiver}`]: saved._id,
               },
-              { upsert: true, returnDocument: "after" },
-            )
-          : Conversation.findOneAndUpdate(
-              { participants: sortedParticipants },
-              {
-                $set: {
-                  [`lastMessage.${senStr}`]: message._id,
-                  [`lastMessage.${RecStr}`]: message._id,
-                },
-                $setOnInsert: {
-                  participants: sortedParticipants,
-                  [`unreadCounts.${sender_id}`]: [],
-                },
-                ...(message.seen !== "seen" && {
-                  $addToSet: {
-                    [`unreadCounts.${receiver_id}`]: message._id,
-                  },
-                }),
-              },
-              { upsert: true, returnDocument: "after" },
-            ),
-        !receiverSocket
-          ? NotDelivered.create({
-              sender_id,
-              receiver_id,
-              message_id: message._id,
-            })
-          : Promise.resolve(),
-      ]);
-
-      const messageData = {
-        _id: message._id,
-        sender_id: message.sender_id._id,
-        receiver_id: message.receiver_id._id,
-        content: message.content,
-        seen: message.seen,
-        createdAt: message.createdAt,
-      };
-
-      acknowledge?.({
-        sendMessage: {
-          success: true,
-          messageData,
-          // receiverDetail
-        },
-      });
-      if (receiverSocket) {
-        for (const socketId of receiverSocket) {
-          io.to(socketId).emit("newMessage", {
-            messageData,
-            // senderDetail
+              $setOnInsert: { participants },
+              ...(sender !== receiver && { $addToSet: { [`unreadCounts.${receiver}`]: saved._id } }),
+            }, { session, upsert: true, setDefaultsOnInsert: false });
+            if (sender !== receiver && !peerDevices?.size) {
+              await NotDelivered.create([{ sender_id: sender, receiver_id: receiver, message_id: saved._id }], { session });
+            }
+            return saved;
           });
+          created = true;
+        } catch (error) {
+          if (!clientMessageId || (error as { code?: number })?.code !== 11000) throw error;
+          message = await Message.findOne(key);
+          if (!message) throw error;
         }
       }
+      if (String(message.receiver_id) !== receiver || message.content !== content) {
+        reply?.({ sendMessage: { success: false, message: "Message ID already used" } });
+        return;
+      }
+      const messageData = {
+        _id: message._id, sender_id: sender, receiver_id: receiver,
+        content: message.content, seen: message.seen, createdAt: message.createdAt,
+      };
+      reply?.({ sendMessage: { success: true, messageData } });
+      if (!created || sender === receiver || !peerDevices?.size) return;
+
+      // A first message can arrive before the receiver has any conversation row.
+      void messageSenderProfile(sender, receiver).then((senderDetail) => {
+        const devices = userSocketIds.get(receiver);
+        if (devices?.size) io.to([...devices]).emit("newMessage", { messageData, senderDetail });
+      }).catch(() => console.error("Text message notification failed"));
     } catch (error) {
-      return acknowledge?.({
-        sendMessage: { success: false, message: "Failed to send Message" },
-      });
+      console.error("Text message could not be delivered", error instanceof Error ? error.name : "Unknown error");
+      reply?.({ sendMessage: { success: false, message: "Could not confirm message delivery" } });
     }
   });
 }

@@ -112,6 +112,17 @@ const ChatSlice = createSlice({
     setActiveContact: (state, action: PayloadAction<ActiveContact[]>) => {
       state.activeContacts = action.payload;
     },
+    mergeInitialContacts: (state, action: PayloadAction<ActiveContact[]>) => {
+      const contacts = new Map(action.payload.map((contact) => [contact._id, contact]));
+      for (const current of state.activeContacts) {
+        const fetched = contacts.get(current._id);
+        if (!fetched || (current.lastMessage?._id && current.lastMessage._id !== fetched.lastMessage?._id &&
+          Date.parse(String(current.lastMessage.createdAt)) >= Date.parse(String(fetched.lastMessage?.createdAt)))) {
+          contacts.set(current._id, current);
+        }
+      }
+      state.activeContacts = [...contacts.values()];
+    },
     addActiveContact: (state, action: PayloadAction<ActiveContact>) => {
       const newAC = action.payload;
       const findAC = state.activeContacts.findIndex(
@@ -157,10 +168,15 @@ const ChatSlice = createSlice({
       state,
       action: PayloadAction<{
         data: MessageType;
+        sender?: Pick<ActiveContact, "_id" | "name" | "pic" | "lastSeen" | "fullPhone">;
       }>,
     ) => {
       const data = action.payload.data;
       if (data.sender_id === data.receiver_id) return;
+      const sender = action.payload.sender;
+      if (sender?._id === data.sender_id && !state.activeContacts.some(({ _id }) => _id === sender._id)) {
+        state.activeContacts.unshift({ ...sender, unread: 0, lastMessage: data });
+      }
       const findInActiveContact = state.activeContacts.findIndex(
         (item) => item._id == data.sender_id,
       );
@@ -196,6 +212,13 @@ const ChatSlice = createSlice({
       );
       if (findInActiveContact !== -1) {
         state.activeContacts[findInActiveContact].lastMessage = data;
+      } else if (state.selectedContact?._id === data.receiver_id) {
+        const contact = state.selectedContact;
+        state.activeContacts.unshift({
+          _id: contact._id, name: contact.name, pic: contact.pic ?? "",
+          fullPhone: contact.phoneCode + contact.phone, lastSeen: contact.lastSeen,
+          lastMessage: data, unread: 0,
+        });
       }
       if (state.selectedContact?._id == data.receiver_id) {
         state.selectedContact.messages = state.selectedContact.messages.filter(
@@ -432,12 +455,14 @@ const ChatSlice = createSlice({
     },
     nextMessages: (
       state,
-      action: PayloadAction<{ messages: MessageType[]; next: string }>,
+      action: PayloadAction<{ contactId: string; cursor: string; messages: MessageType[]; next: string }>,
     ) => {
       const messages = action.payload.messages;
-      if (!state.selectedContact) return;
+      if (state.selectedContact?._id !== action.payload.contactId ||
+        state.selectedContact.next !== action.payload.cursor) return;
+      const existing = new Set(state.selectedContact.messages.map(({ _id }) => _id));
       state.selectedContact.messages = [
-        ...messages,
+        ...messages.filter(({ _id }) => !existing.has(_id)),
         ...state.selectedContact.messages,
       ];
       state.selectedContact.next = action.payload.next;
@@ -458,6 +483,7 @@ export const {
   addContact,
   deleteContact,
   setActiveContact,
+  mergeInitialContacts,
   addActiveContact,
   addSenderMessage,
   addReceiverMessage,

@@ -21,6 +21,7 @@ export async function middleware(request: NextRequest) {
           },
           method: "GET",
           cache: "no-store",
+          signal: AbortSignal.timeout(5000),
         },
       );
       if (refreshRes.ok) {
@@ -46,23 +47,22 @@ export async function middleware(request: NextRequest) {
         });
 
         response.cookies.set("actk", refreshData.actk, cookieOptions);
-      } else {
+      } else if ([401, 403].includes(refreshRes.status)) {
         const redirectResponse = NextResponse.redirect(
           new URL("/login", request.url),
         );
         return clearAuthCookies(redirectResponse);
-      }
-    } catch (error) {
-      console.error("Middleware refresh failed:", error);
-      const redirectResponse = NextResponse.redirect(
-        new URL("/login", request.url),
-      );
-      return clearAuthCookies(redirectResponse);
+      } else return unavailable();
+    } catch {
+      return unavailable();
     }
   }
 
   return response;
 }
+const unavailable = () => new NextResponse("Chat is temporarily unavailable. Reload this page to try again.", {
+  status: 503, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
+});
 const clearAuthCookies = (response: NextResponse) => {
   const options = {
     httpOnly: in_production,

@@ -1,7 +1,7 @@
 "use client";
 
 import { mediaList } from "@/assets/scripts/mediaList";
-import { sendSocketRequest } from "@/redux/slices/SocketSlice";
+import { sendText } from "@/redux/slices/SocketSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { lastSeen } from "@/utils/dateFormats";
 import {
@@ -40,7 +40,6 @@ import {
   clearSelectedFileIndex,
   clearSelectionFor,
   MessageType,
-  setCachedUrls,
   setSelectedFileIndex,
   setSelectedFor,
 } from "@/redux/slices/ChatSlice";
@@ -55,6 +54,7 @@ import RightPartMenu from "./RightPartMenu";
 import CallTestPanel from "../call/CallTestPanel";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import RightPartPane from "./RightPartPane";
+const noPendingText = {};
 import { handleDeleteMessage } from "@/services/MessageDelete";
 import ContactInfo from "./ContactInfo";
 import { NextMessages } from "@/services/NextMessages";
@@ -71,7 +71,8 @@ export default function RightPart({
     { icon: Video, name: "Video Call" },
     { icon: Search, name: "Search" },
   ];
-  const { selectedContact } = useAppSelector((store) => store.chat);
+  const selectedContact = useAppSelector((store) => store.chat.selectedContact);
+  const outbox = useAppSelector((store) => store.socket.outbox ?? noPendingText);
   const userId = useAppSelector((store) => store.user.userInfo?._id);
   const { mainLayout, inviteTemplate } = useAppSelector(
     (store) => store.layout,
@@ -91,7 +92,8 @@ export default function RightPart({
       { status: "start" | "loading" | "stop" | "error"; progress: number }
     >
   >({});
-  const { selectedFor, selectionFor } = useAppSelector((store) => store.chat);
+  const selectedFor = useAppSelector((store) => store.chat.selectedFor);
+  const selectionFor = useAppSelector((store) => store.chat.selectionFor);
   const { handleNextMessages, loading: nextLoading } = NextMessages();
   const [loading, setLoading] = useState<boolean>(false);
   const [options, setOptions] = useState<boolean>(false);
@@ -103,6 +105,14 @@ export default function RightPart({
   const router = useRouter();
 
   const handleSendMessage = async () => {
+    const content = input.trim();
+    if (files.length === 0) {
+      if (!content || !selectedContact) return;
+      if (content.length > 5000) {
+        toast.error("Messages can contain up to 5,000 characters.");
+        return;
+      }
+    }
     const attachmentSize: number =
       Number(process.env.NEXT_PUBLIC_ATTACHMENT_SIZE) || 10485760;
     const overSizeFile = files.filter(
@@ -318,11 +328,6 @@ export default function RightPart({
               )
             : null;
         await cleanupOldMedia();
-        dispatch(
-          setCachedUrls({
-            [data.secure_url]: file.URL,
-          }),
-        );
         await saveToDB(
           data.secure_url,
           new Blob([file.file], { type: file.file.type }),
@@ -402,17 +407,8 @@ export default function RightPart({
           }
         }
       } else {
-        if (!input || !selectedContact) return;
-        dispatch(
-          sendSocketRequest({
-            event: "sendMessage",
-            data: {
-              sender_id: userId,
-              receiver_id: selectedContact._id,
-              content: input.trim(),
-            },
-          }),
-        );
+        if (!selectedContact) return;
+        dispatch(sendText({ id: crypto.randomUUID(), receiverId: selectedContact._id, content }));
         setInput("");
         setSwitchTextArea(false);
       }
@@ -422,11 +418,20 @@ export default function RightPart({
     } finally {
       setLoading(false);
       setInput("");
-      // files.forEach((item) => URL.revokeObjectURL(item.URL)); //not removing now
       setFiles([]);
       dispatch(clearSelectedFileIndex());
     }
   };
+
+  const previewUrls = useRef(new Set<string>());
+  useEffect(() => {
+    const next = new Set(files.map(({ URL }) => URL));
+    for (const url of previewUrls.current) if (!next.has(url)) URL.revokeObjectURL(url);
+    previewUrls.current = next;
+  }, [files]);
+  useEffect(() => () => {
+    for (const url of previewUrls.current) URL.revokeObjectURL(url);
+  }, []);
 
   useEffect(() => {
     hasUserScrolledForLoad.current = false;
@@ -455,6 +460,7 @@ export default function RightPart({
           !nextLoading &&
           hasUserScrolledForLoad.current
         ) {
+          hasUserScrolledForLoad.current = false;
           handleNextMessages();
         }
       },
@@ -483,7 +489,8 @@ export default function RightPart({
         const newHeight = entry.contentRect.height;
         if (
           newHeight > prevHeightRef.current &&
-          newHeight > rectA.clientHeight
+          newHeight > rectA.clientHeight &&
+          prevHeightRef.current - rectA.clientHeight - rectA.scrollTop < 100
         ) {
           rectA.scrollTop = rectA.scrollHeight;
         }
@@ -635,6 +642,7 @@ export default function RightPart({
           {/* chat area */}
           <article
             ref={MessageAreaRef}
+            data-chat-scroll
             className="grow overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl h-10 flex flex-col justify-end-safe"
           >
             {nextLoading ? (
@@ -643,8 +651,8 @@ export default function RightPart({
               </div>
             ) : (
               selectedContact.next && (
-                <div
-                  ref={loadMoreRef}
+                <div ref={loadMoreRef}>
+                <button type="button" onClick={handleNextMessages}
                   className="py-0.5 px-2 whitespace-nowrap self-center text-xs cursor-pointer flex flex-nowrap items-center mt-4"
                 >
                   <span>Load More</span>
@@ -653,11 +661,19 @@ export default function RightPart({
                     strokeWidth={1}
                     size={16}
                   />
+                </button>
                 </div>
               )
             )}
             {children}
           </article>
+          {Object.values(outbox).filter((item) => item.receiverId === selectedContact._id).map((item) => (
+            <div key={item.id} className="mx-3 flex items-center justify-between gap-2 text-sm text-txpri/75" role="status">
+              <span className="truncate">{item.content}</span>
+              {item.status === "sending" ? <span>Sending…</span> :
+                <button type="button" className="font-semibold text-pri" onClick={() => dispatch(sendText(item))}>Retry</button>}
+            </div>
+          ))}
           {/* input field */}
           {selectedFor ? (
             <div className="w-full py-5 px-3 flex items-center justify-between flex-nowrap bg-bgsec/90">

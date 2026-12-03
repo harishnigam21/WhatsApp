@@ -2,6 +2,7 @@
 import mongoose from "mongoose";
 import { envList } from "../envConfig";
 import { mongooseLoggerPlugin } from "../utils/mongooseLogger";
+import redisConnect from "../config/redis_connect";
 mongoose.plugin(mongooseLoggerPlugin);
 
 const connectDB = async () => {
@@ -32,3 +33,6 @@ const connectDB = async () => {
   }
 };
 export default connectDB;
+
+export const dependenciesReady = () =>
+  mongoose.connection.readyState === 1 && redisConnect.status === "ready";

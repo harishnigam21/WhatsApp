@@ -24,8 +24,9 @@ export default function MainLayout({
     isActiveCall(store.call.status),
   );
   const inviteTemplate = useAppSelector((store) => store.layout.inviteTemplate);
-  const { selectedContact, selectedContactLoading, rightPartActive } =
-    useAppSelector((store) => store.chat);
+  const selectedContact = useAppSelector((store) => store.chat.selectedContact?._id);
+  const selectedContactLoading = useAppSelector((store) => store.chat.selectedContactLoading);
+  const rightPartActive = useAppSelector((store) => store.chat.rightPartActive);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
   const conversationActive = rightPartActive || selectedContactLoading;
   const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
