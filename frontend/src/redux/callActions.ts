@@ -1,5 +1,5 @@
 import { createAction } from "@reduxjs/toolkit";
-import { CallType } from "./slices/CallSlice";
+import type { CallState, CallType } from "./slices/CallSlice";
 import type { HistoryItem } from "@/services/calling/callHistoryApi";
 
 export const initiateCall = createAction<{
@@ -15,7 +15,12 @@ export const endCall = createAction("call/end");
 export const simulateIceRestart = createAction("call/simulateIceRestart");
 export const simulateMediaFailure = createAction<"terminal" | "ice-exhausted">("call/simulateMediaFailure");
 
+export const isActiveCall = (status: CallState["status"]) =>
+  ["initiating", "ringing", "connecting", "connected"].includes(status);
+
+export const initiateAudioCall = (receiverId: string) => initiateCall({ receiverId, type: "audio" });
+
 export const historyAudioCallback = (item: HistoryItem) =>
   item.type === "audio" && item.otherParticipant.name
-    ? initiateCall({ receiverId: item.otherParticipant._id, type: "audio" })
+    ? initiateAudioCall(item.otherParticipant._id)
     : null;

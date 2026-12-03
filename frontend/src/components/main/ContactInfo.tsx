@@ -21,6 +21,7 @@ import {
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { MdPermMedia } from "react-icons/md";
+import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 
 export default function ContactInfo({
   setContactInfo,
@@ -123,6 +124,10 @@ export default function ContactInfo({
         </div>
         {/* voice,video,search button */}
         <div className="flex flex-nowrap gap-3 justify-center">
+          <div className="flex flex-col items-center gap-1">
+            <ConversationAudioCallButton receiverId={userInfo._id} />
+            <small>Voice</small>
+          </div>
           {optionItem.map((item, i) => (
             <div
               key={`contactInfo/icon/${i}`}

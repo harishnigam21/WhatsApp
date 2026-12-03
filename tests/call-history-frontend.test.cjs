@@ -367,26 +367,41 @@ test("the Calls route renders in the right pane and retains the active-call cont
   let pathname = "/calls";
   const state = {
     layout: { screenSize: { width: 1080 }, mainLoader: false },
-    chat: { rightPartActive: false, selectedContact: null },
-    call: { status: "connected" },
+    chat: { rightPartActive: false, selectedContact: null, Contacts: [], activeContacts: [] },
+    callHistory: { items: [] },
+    socket: { isConnected: true },
+    call: { status: "connected", type: "audio", direction: "outgoing", mediaRecoveryStatus: "idle" },
   };
   const element = React.createElement;
+  const dispatched = [];
   const original = Module._load;
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (name === "next/navigation") return { usePathname: () => pathname };
-    if (name === "@/redux/Store") return { useAppSelector: (select) => select(state), useAppDispatch: () => () => {} };
+    if (name === "@/redux/Store") return { useAppSelector: (select) => select(state), useAppDispatch: () => (action) => dispatched.push(action) };
+    if (name === "react" && parent?.filename.endsWith("AudioCallInterface.tsx")) {
+      return { ...React, useEffect() {}, useRef: (current) => ({ current }) };
+    }
     if (name === "./SideBar") return ({ mainLayout }) => mainLayout.sidebar && element("aside", null, "Sidebar");
     if (name === "./LeftPart") return ({ mainLayout }) => mainLayout.leftpart && element("aside", null, "Chat list");
-    if (name === "../call/CallTestPanel") return () => element("aside", null, "Active call controls");
+    if (name === "../call/CallTestPanel") return () => element("aside", null, "Development call controls");
     if (name === "@/components/call/CallHistoryPanel") return () => element("div", null, "Call history panel");
     return original.call(this, name, parent, ...args);
   });
   const Layout = require("../frontend/src/components/main/MainLayout.tsx").default;
   const Calls = require("../frontend/src/app/(main)/calls/page.tsx").default;
+  const Interface = require("../frontend/src/components/call/AudioCallInterface.tsx").default;
+  const VoiceButton = require("../frontend/src/components/call/ConversationAudioCallButton.tsx").default;
+  const previousEnv = process.env.NODE_ENV;
+  t.after(() => {
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  });
+  process.env.NODE_ENV = "production";
   const render = (child) => renderToStaticMarkup(element(Layout, null, child));
   const desktop = render(element(Calls));
   assert.match(desktop, /Sidebar.*Chat list.*<section[^>]+overflow-hidden[^>]*><div>Call history panel/);
-  assert.match(desktop, /Active call controls/);
+  assert.match(desktop, /aria-label="Audio call"/);
+  assert.doesNotMatch(desktop, /Development call controls/);
   state.layout.screenSize.width = 768;
   const tablet = render(element(Calls));
   assert.doesNotMatch(tablet, /Sidebar/);
@@ -395,14 +410,64 @@ test("the Calls route renders in the right pane and retains the active-call cont
   const mobile = render(element(Calls));
   assert.match(mobile, /h-dvh max-h-dvh/);
   assert.doesNotMatch(mobile, /Sidebar|Chat list/);
-  assert.match(mobile, /Active call controls.*Call history panel/);
+  assert.match(mobile, /aria-label="Audio call".*Call history panel/);
   pathname = "/c=contact";
   state.chat.rightPartActive = true;
   const conversation = render(element("section", null, "Selected conversation"));
-  assert.match(conversation, /Active call controls.*Selected conversation/);
+  assert.match(conversation, /aria-label="Audio call".*Selected conversation/);
   assert.doesNotMatch(conversation, /Chat list|Call history panel/);
   pathname = "/";
   state.chat.rightPartActive = false;
   assert.match(render(null), /Chat list/);
   assert.equal(state.call.status, "connected");
+  process.env.NODE_ENV = "development";
+  assert.match(render(null), /Development call controls/);
+  process.env.NODE_ENV = "production";
+
+  const view = () => renderToStaticMarkup(element(Interface));
+  const press = (node, label) => {
+    if (!React.isValidElement(node)) return false;
+    const children = React.Children.toArray(node.props.children);
+    if (node.props.onClick && children.includes(label) && !node.props.disabled) {
+      node.props.onClick();
+      return true;
+    }
+    return children.some((child) => press(child, label));
+  };
+  Object.assign(state.call, { status: "ringing", direction: "incoming", callerId: id(20) });
+  state.chat.Contacts = [{ _id: id(20), name: "Known caller", pic: "/avatar.png" }];
+  assert.match(view(), /Known caller.*Incoming audio call.*Decline.*Accept/);
+  assert.ok(press(Interface(), "Accept"));
+  assert.ok(press(Interface(), "Decline"));
+  Object.assign(state.call, { isRequestingMedia: true });
+  assert.match(view(), /Answering/);
+  assert.match(view(), /disabled=""[^>]*>[^]*Accept/);
+  assert.equal(press(Interface(), "Accept"), false);
+  Object.assign(state.call, { isRequestingMedia: false, error: "Microphone permission denied" });
+  assert.match(view(), /Microphone permission denied/);
+  Object.assign(state.call, { status: "cancelled" });
+  assert.equal(view(), "");
+  Object.assign(state.call, { direction: "outgoing", status: "initiating", error: null });
+  assert.match(view(), /Calling.*Cancel/);
+  assert.ok(press(Interface(), "Cancel"));
+  Object.assign(state.call, { status: "ringing" });
+  assert.match(view(), /Ringing.*Cancel/);
+  Object.assign(state.call, { status: "connecting" });
+  assert.match(view(), /Connecting.*End call/);
+  Object.assign(state.call, { status: "connected", isMuted: true, connectedAt: new Date(Date.now() - 10_000).toISOString() });
+  assert.match(view(), /Connected.*Call duration.*00:1[01].*Unmute.*End call/);
+  assert.ok(press(Interface(), "Unmute"));
+  assert.ok(press(Interface(), "End call"));
+  Object.assign(state.call, { signalingStatus: "reconnecting", mediaConnectionState: "connected", iceConnectionState: "connected" });
+  assert.match(view(), /Reconnecting.*Call duration.*Unmute.*End call/);
+  assert.match(view(), /Audio is still connected/);
+  assert.match(renderToStaticMarkup(element(VoiceButton, { receiverId: id(20) })), /disabled=""/);
+  Object.assign(state.call, { status: "ended" });
+  assert.equal(view(), "");
+  assert.doesNotMatch(renderToStaticMarkup(element(VoiceButton, { receiverId: id(20) })), /disabled=""/);
+  VoiceButton({ receiverId: id(20) }).props.onClick();
+  assert.deepEqual(dispatched.map(({ type }) => type), [
+    "call/accept", "call/reject", "call/cancel", "call/toggleMute", "call/end", "call/initiate",
+  ]);
+  assert.deepEqual(dispatched.at(-1), initiateCall({ receiverId: id(20), type: "audio" }));
 });

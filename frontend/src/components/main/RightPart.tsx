@@ -53,6 +53,7 @@ import { useRouter } from "next/navigation";
 import { formatBytes } from "@/utils/formatBytes";
 import RightPartMenu from "./RightPartMenu";
 import CallTestPanel from "../call/CallTestPanel";
+import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import RightPartPane from "./RightPartPane";
 import { handleDeleteMessage } from "@/services/MessageDelete";
 import ContactInfo from "./ContactInfo";
@@ -68,7 +69,6 @@ export default function RightPart({
 }) {
   const optionItem = [
     { icon: Video, name: "Video Call" },
-    { icon: Phone, name: "Voice Call" },
     { icon: Search, name: "Search" },
   ];
   const { selectedContact } = useAppSelector((store) => store.chat);
@@ -529,11 +529,11 @@ export default function RightPart({
         setOptions(true);
       }}
     >
-      <CallTestPanel receiverId={selectedContact._id} />
+      {process.env.NODE_ENV === "development" && <CallTestPanel receiverId={selectedContact._id} />}
       {/* heading */}
       <div className="w-full box-border py-3 px-1 sm:px-4 flex flex-nowrap justify-between gap-1 h-16 bg-bgsec/40">
         <div
-          className="flex flex-nowrap gap-3 items-center whitespace-nowrap cursor-pointer grow"
+          className="flex min-w-0 grow flex-nowrap items-center gap-2 whitespace-nowrap cursor-pointer sm:gap-3"
           id="forContactInfo"
           title="Contact info"
           onClick={() => {
@@ -558,7 +558,7 @@ export default function RightPart({
           >
             <ArrowLeft size={20} className="scale-x-125" />
           </div>
-          <div className="size-8 aspect-square border rounded-full overflow-hidden">
+          <div className="size-8 shrink-0 aspect-square border rounded-full overflow-hidden">
             {selectedContact.pic ? (
               <Image
                 loading="eager"
@@ -576,9 +576,9 @@ export default function RightPart({
               </small>
             )}
           </div>
-          <div className="self-center flex flex-col">
-            <h3 className="font-bold">{selectedContact.name}</h3>
-            <small className="text-[10px] text-txpri/40">
+          <div className="flex min-w-0 flex-col self-center">
+            <h3 className="truncate font-bold">{selectedContact.name}</h3>
+            <small className="truncate text-[10px] text-txpri/40">
               {selectedContact.status ? (
                 <span className="">Online</span>
               ) : (
@@ -589,15 +589,19 @@ export default function RightPart({
             </small>
           </div>
         </div>
-        <div className="flex-nowrap gap-3 flex">
+        <div className="flex flex-nowrap items-center gap-1 sm:gap-3">
+          <ConversationAudioCallButton receiverId={selectedContact._id} />
           {optionItem.map((item, i) => (
-            <div
+            <button
+              type="button"
+              disabled={item.name === "Video Call"}
+              aria-label={item.name}
               title={item.name}
               key={`rightbar/up_part/icon/${i}`}
               className="hover:bg-borderhl/30 active:bg-borderhl/30 rounded-full p-2.5 cursor-pointer transition-all hidden min-[480px]:block"
             >
               <item.icon className="size-5" />
-            </div>
+            </button>
           ))}
           <div title="Menu" className="flex flex-col relative">
             <div

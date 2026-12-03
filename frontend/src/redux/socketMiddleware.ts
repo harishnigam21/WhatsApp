@@ -36,6 +36,7 @@ import {
   endCall,
   simulateIceRestart,
   simulateMediaFailure,
+  isActiveCall,
 } from "./callActions";
 import { CallState, resetCall, setCall } from "./slices/CallSlice";
 import { toggleMute } from "./callActions";
@@ -343,14 +344,7 @@ export const socketMiddleware: Middleware =
       if (initiateCall.match(action)) {
         const { receiverId, type } = action.payload;
 
-        const isActiveCall = [
-          "initiating",
-          "ringing",
-          "connecting",
-          "connected",
-        ].includes(call.status);
-
-        if (isActiveCall || call.isRequestingMedia) {
+        if (isActiveCall(call.status) || call.isRequestingMedia) {
           return next(action);
         }
 

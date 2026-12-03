@@ -7,6 +7,8 @@ import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import WhatsAppLoading from "../loader/WhatsAppLoading";
 import { setRightPartActive } from "@/redux/slices/ChatSlice";
 import CallTestPanel from "../call/CallTestPanel";
+import AudioCallInterface from "../call/AudioCallInterface";
+import { isActiveCall } from "@/redux/callActions";
 import { usePathname } from "next/navigation";
 import { getMainPanels } from "./mainPanels";
 export default function MainLayout({
@@ -19,7 +21,7 @@ export default function MainLayout({
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);
   const hasCall = useAppSelector((store) =>
-    ["initiating", "ringing", "connecting", "connected"].includes(store.call.status),
+    isActiveCall(store.call.status),
   );
   const inviteTemplate = useAppSelector((store) => store.layout.inviteTemplate);
   const { selectedContact, selectedContactLoading, rightPartActive } =
@@ -43,7 +45,8 @@ export default function MainLayout({
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
     <section className={`relative w-full flex overflow-hidden ${showCalls ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
-      {hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
+      <AudioCallInterface />
+      {process.env.NODE_ENV === "development" && hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
         <CallTestPanel />
       )}
       {/* sidebar */}
