@@ -190,7 +190,7 @@ export default function OTPVerify({
             <div className="flex flex-nowrap items-center gap-0.5 relative">
               <button
                 disabled={sendOTPLoading}
-                className="text-xs py-0.5 px-2 rounded-full bg-pri cursor-pointer hover:scale-105 active:scale-105 font-medium transition-all"
+                className="text-xs py-0.5 px-2 rounded-full bg-pri text-on-pri cursor-pointer hover:scale-105 active:scale-105 font-medium transition-all"
                 onClick={() => {
                   if (resendStatus && timer == 0) {
                     handlSendOTP();

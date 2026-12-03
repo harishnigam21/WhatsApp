@@ -252,7 +252,7 @@ function HistoryView() {
                         <div className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-bgsec p-2 text-sm sm:w-auto">
                           <span>Delete from your history?</span>
                           <button type="button" className={textButton} onClick={() => setConfirmId(null)}>Cancel</button>
-                          <button type="button" className={`${textButton} text-red-300`} onClick={() => remove(item.callId)}>Delete</button>
+                          <button type="button" className={`${textButton} text-danger`} onClick={() => remove(item.callId)}>Delete</button>
                         </div>
                       )}
                     </li>

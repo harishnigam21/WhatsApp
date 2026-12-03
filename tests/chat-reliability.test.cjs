@@ -4,11 +4,27 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const Module = require("node:module");
 const { randomUUID } = require("node:crypto");
+const { runInNewContext } = require("node:vm");
 const { deferred } = require("./support.cjs");
 const mongoose = require("../backend/node_modules/mongoose");
 const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
 const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
+const { initializeSiteTheme } = require("../frontend/src/utils/siteTheme.ts");
 const { default: chatReducer, addSenderMessage, setSelectedContact } = require("../frontend/src/redux/slices/ChatSlice.ts");
+
+test("the initial site theme honors a saved choice before falling back to the device setting", () => {
+  function readTheme(saved, deviceDark) {
+    const document = { documentElement: { dataset: {} } };
+    runInNewContext(initializeSiteTheme, {
+      document, localStorage: { getItem: () => saved }, matchMedia: () => ({ matches: deviceDark }),
+    });
+    return document.documentElement.dataset.theme;
+  }
+  assert.equal(readTheme("light", true), "light");
+  assert.equal(readTheme("dark", false), "dark");
+  assert.equal(readTheme(null, false), "light");
+  assert.equal(readTheme("invalid", true), "dark");
+});
 
 test("a sent message synced to another browser creates a chat without adding unread messages", () => {
   const recipient = { _id: "recipient", name: "Recipient", fullPhone: "123", pic: null };

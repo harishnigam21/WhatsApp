@@ -15,7 +15,7 @@ type View = "summary" | "edit" | "theme" | "list" | "delete" | "block" | "report
 type PreferenceChanges = Partial<Omit<ChatPreference, "contactId">>;
 
 const fieldStyle = "mt-2 w-full rounded-xl border border-borderhl/40 bg-bgpri px-3 py-2.5 text-txpri outline-none focus:border-pri/70";
-const primaryButton = "rounded-xl bg-pri px-4 py-2.5 text-sm font-semibold text-bgpri transition-colors hover:bg-pri/85";
+const primaryButton = "rounded-xl bg-pri px-4 py-2.5 text-sm font-semibold text-on-pri transition-colors hover:bg-pri/85";
 
 function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -36,8 +36,8 @@ function Row({ icon, children, detail, onClick, danger, disabled, checked }: {
   checked?: boolean;
 }) {
   return (
-    <button type="button" disabled={disabled} role={checked === undefined ? undefined : "switch"} aria-checked={checked} onClick={onClick} className={`group flex min-h-14 w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pri ${danger ? "text-red-200 hover:bg-red-400/10" : "text-txpri hover:bg-borderhl/20"}`}>
-      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${danger ? "bg-red-400/12 text-red-300" : "bg-pri/10 text-pri"}`}>{icon}</span>
+    <button type="button" disabled={disabled} role={checked === undefined ? undefined : "switch"} aria-checked={checked} onClick={onClick} className={`group flex min-h-14 w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pri ${danger ? "text-danger hover:bg-red-400/10" : "text-txpri hover:bg-borderhl/20"}`}>
+      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${danger ? "bg-red-400/12 text-danger" : "bg-pri/10 text-pri"}`}>{icon}</span>
       <span className="min-w-0 flex-1 whitespace-normal font-medium">{children}</span>
       {detail && <span className="max-w-26 truncate text-right text-xs text-txsec">{detail}</span>}
       {checked === undefined ? <ChevronRight aria-hidden size={16} className="shrink-0 text-txsec" /> : (
@@ -157,7 +157,7 @@ function ContactInfoContent({ contact, close, initialView }: {
           <button type="button" aria-label="Edit contact name" className="rounded-full p-2 hover:bg-borderhl/40" onClick={() => { setInput(contact.name); changeView("edit"); }}><Pen size={18} /></button>
         )}
       </header>
-      {feedback && <p role={feedback === "Report submitted." ? "status" : "alert"} className={`mx-4 mt-3 rounded-xl border px-3 py-2 text-sm ${feedback === "Report submitted." ? "border-pri/20 bg-pri/10 text-pri" : "border-red-400/20 bg-red-400/10 text-red-200"}`}>{feedback}</p>}
+      {feedback && <p role={feedback === "Report submitted." ? "status" : "alert"} className={`mx-4 mt-3 rounded-xl border px-3 py-2 text-sm ${feedback === "Report submitted." ? "border-pri/20 bg-pri/10 text-pri" : "border-red-400/20 bg-red-400/10 text-danger"}`}>{feedback}</p>}
       {view === "summary" && (
         <div className="space-y-4 p-4">
           <div className="flex flex-col items-center gap-2 rounded-3xl border border-borderhl/40 bg-linear-to-b from-bgsec to-bgtri px-4 py-5">
@@ -215,7 +215,7 @@ function ContactInfoContent({ contact, close, initialView }: {
       )}
       {view === "theme" && (
         <div className="space-y-2 p-4">
-          {([ ["default", "bg-bgpri"], ["slate", "bg-[#26374b]"], ["plum", "bg-[#382638]"] ] as const).map(([theme, swatch]) => (
+          {([ ["default", "bg-bgpri"], ["slate", "bg-chat-slate"], ["plum", "bg-chat-plum"] ] as const).map(([theme, swatch]) => (
             <button key={theme} type="button" aria-pressed={(preference?.theme ?? "default") === theme} disabled={prefs.loading} onClick={() => void savePreference({ theme })} className="flex w-full items-center gap-3 rounded-2xl border border-borderhl/40 bg-bgsec p-3 text-left text-sm capitalize hover:bg-borderhl/25 aria-pressed:border-pri/50">
               <span aria-hidden className={`size-9 rounded-xl border border-borderhl/50 ${swatch}`} />
               <span className="flex-1">{theme}</span>

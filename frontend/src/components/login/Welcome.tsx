@@ -36,7 +36,7 @@ export default function Welcome({
           <ChevronDown size={14} className="" />
         </button>
         <button
-          className="flex rounded-full bg-pri mt-8 py-3 px-8 text-lg cursor-pointer"
+          className="flex rounded-full bg-pri text-on-pri mt-8 py-3 px-8 text-lg cursor-pointer"
           onClick={() => setAgree(true)}
         >
           Agree and Continue

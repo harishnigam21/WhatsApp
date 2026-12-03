@@ -588,7 +588,7 @@ export default function RightPart({
     >
       {process.env.NODE_ENV === "development" && <CallTestPanel receiverId={selectedContact._id} />}
       {/* heading */}
-      <div className="w-full box-border py-3 px-1 sm:px-4 flex shrink-0 flex-nowrap justify-between gap-1 h-16 bg-bgsec/40">
+      <div className="w-full box-border py-3 px-1 sm:px-4 flex shrink-0 flex-nowrap justify-between gap-1 h-16 border-b border-chat-outline bg-chat-header">
         <div
           className="flex min-w-0 grow flex-nowrap items-center gap-2 whitespace-nowrap cursor-pointer sm:gap-3"
           id="forContactInfo"
@@ -636,7 +636,7 @@ export default function RightPart({
           </div>
           <div className="flex min-w-0 flex-col self-center">
             <h3 className="truncate font-bold">{selectedContact.name}</h3>
-            <small className="truncate text-[10px] text-txpri/40">
+            <small className="truncate text-xs text-txsec">
               {selectedContact.status ? (
                 <span className="">Online</span>
               ) : (
@@ -684,9 +684,9 @@ export default function RightPart({
         </div>
       </div>
       {/* body */}
-      <article className={`relative flex min-h-0 w-full flex-1 flex-col ${chatTheme === "slate" ? "bg-[#26374b]" : chatTheme === "plum" ? "bg-[#382638]" : ""}`}>
+      <article className={`relative flex min-h-0 w-full flex-1 flex-col ${chatTheme === "slate" ? "bg-chat-slate" : chatTheme === "plum" ? "bg-chat-plum" : "bg-chat-canvas"}`}>
         <div
-          className="absolute inset-0 bg-contain bg-center bg-repeat opacity-10 pointer-events-none"
+          className="chat-wallpaper pointer-events-none absolute inset-0 bg-contain bg-center bg-repeat opacity-10"
           style={{
             backgroundImage: `url(${mediaList?.wCover?.src || mediaList?.wCover})`,
           }}
@@ -733,7 +733,7 @@ export default function RightPart({
               {pendingMessages.length > 0 && (
                 <div className="flex flex-col items-end gap-1 px-4 pb-4">
                   {pendingMessages.map((item) => (
-                    <div key={item.id} className="max-w-[85%] rounded-xl bg-[color-mix(in_srgb,var(--color-bgpri)_50%,var(--color-pri)_50%)] px-3 py-2 text-sm sm:max-w-[70%]">
+                    <div key={item.id} className="max-w-[85%] rounded-xl bg-chat-out px-3 py-2 text-sm sm:max-w-[70%]">
                       <p className="whitespace-pre-wrap break-words">{item.content}</p>
                       <div className="mt-1 flex items-center justify-end gap-2 text-xs" role="status">
                         {item.status === "sending" ? (
@@ -844,8 +844,8 @@ export default function RightPart({
                   setShowAttachOptions={setShowAttachOptions}
                 />
               </div>
-              <div className="w-full rounded-3xl bg-[color-mix(in_srgb,var(--color-bgpri)_50%,var(--color-bgsec)_100%)]">
-                <div className="flex flex-col flex-nowrap bg-borderhl/30 border border-borderhl/60 items-center w-full rounded-3xl p-1.5">
+              <div className="w-full rounded-3xl bg-chat-composer">
+                <div className="flex flex-col flex-nowrap border border-borderhl/60 items-center w-full rounded-3xl p-1.5">
                   {switchTextArea && (
                     <div className="p-1 h-fit overflow-hidden w-full">
                       <TextArea
@@ -891,7 +891,7 @@ export default function RightPart({
                       {!sendDisable && input.length > 0 ? (
                         <button
                           disabled={sendDisable}
-                          className={`p-2 cursor-pointer bg-pri text-black fill-black ${sendDisable && "bg-borderhl text-black"}  rounded-full`}
+                          className="cursor-pointer rounded-full bg-pri p-2 text-on-pri"
                           onClick={handleSendMessage}
                         >
                           <IoSendSharp size={20} strokeWidth={3} />

@@ -52,7 +52,7 @@ export default function ActiveContact({
     return filterSelected === "all";
   });
   return (
-    <article className="flex flex-col absolute top-0 left-0 w-full h-full z-10 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)]">
+    <article className="flex flex-col absolute top-0 left-0 w-full h-full z-10 bg-chat-list">
       {/* heading */}
       <div className="flex justify-between items-center py-3 px-5">
         <div className="flex flex-nowrap items-center gap-4">

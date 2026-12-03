@@ -143,12 +143,12 @@ export const FilePreview = ({ item }: { item: FileItemType }) => {
         </video>
       </div>
     ) : (
-      <div className="flex flex-col justify-center items-center gap-1 bg-[#111b21] rounded-xl p-4 w-100 h-60 overflow-hidden m-2">
+      <div className="flex flex-col justify-center items-center gap-1 bg-bgsec rounded-xl p-4 w-100 h-60 overflow-hidden m-2">
         {renderFileIcon(item as unknown as File, 20)}
-        <p className="text-xl mt-6 font-medium text-white/80 text-center">
+        <p className="text-xl mt-6 font-medium text-txsec text-center">
           No preview available
         </p>
-        <p className="text-white/80 whitespace-nowrap">
+        <p className="text-txsec whitespace-nowrap">
           <span>{formatBytes(item.size)}</span>
           <span className="mx-2">-</span>
           <span className="uppercase">{item.name.split(".").slice(-1)}</span>

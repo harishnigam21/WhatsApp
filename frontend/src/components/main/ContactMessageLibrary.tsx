@@ -104,7 +104,7 @@ export default function ContactMessageLibrary({ contactId, view, setView }: {
       {view === "search" && (
         <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setQuery(input.trim()); }}>
           <input type="search" aria-label="Find text in this chat" maxLength={100} placeholder="Search messages" value={input} onChange={(event) => setInput(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-borderhl/50 bg-bgsec px-3 py-2.5 outline-none focus:border-pri/70" />
-          <button type="submit" className="rounded-xl bg-pri px-4 text-sm font-semibold text-bgpri hover:bg-pri/85">Search</button>
+          <button type="submit" className="rounded-xl bg-pri px-4 text-sm font-semibold text-on-pri hover:bg-pri/85">Search</button>
         </form>
       )}
       {(view !== "search" || query) && <MessageResults key={`${contactId}:${view}:${query}`} contactId={contactId} view={view} query={query} />}

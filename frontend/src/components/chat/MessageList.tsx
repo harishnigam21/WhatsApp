@@ -198,10 +198,10 @@ const MessageBody = ({
       <div
         ref={messageRef}
         id={`message/${item._id}`}
-        className={`relative group rounded-md flex flex-col flex-nowrap items-center max-w-8/10 ${
+        className={`relative group rounded-md border border-chat-outline flex flex-col flex-nowrap items-center max-w-8/10 ${
           item.sender_id === userID
-            ? "bg-[color-mix(in_srgb,var(--color-bgpri)_50%,var(--color-pri)_50%)]"
-            : "bg-[color-mix(in_srgb,var(--color-bgpri)_60%,var(--color-borderhl)_100%)]"
+            ? "bg-chat-out"
+            : "bg-chat-in"
         }`}
       >
         {attachment && attachmentLength > 0 && (
@@ -232,7 +232,7 @@ const MessageBody = ({
               );
           })()}
           <div className="ml-2 -mb-0.5 flex flex-nowrap grow justify-end items-end whitespace-nowrap">
-            <small className="text-txpri/75 text-[10px] mr-1">
+            <small className="text-txsec text-[10px] mr-1">
               {formatTimeToAmPm(item.createdAt)}
             </small>
             {StarLoading ? (
@@ -254,7 +254,7 @@ const MessageBody = ({
               (item.seen === "unseen" ? (
                 <Check size={14} className="size-3 text-txsec" />
               ) : item.seen === "seen" ? (
-                <CheckCheck size={14} className="size-3 text-blue-500" />
+                <CheckCheck size={14} className="size-3 text-read-receipt" />
               ) : (
                 <CheckCheck size={14} className="size-3 text-txsec" />
               ))}

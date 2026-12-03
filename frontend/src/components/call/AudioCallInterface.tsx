@@ -35,7 +35,7 @@ function CallButton({ children, onClick, variant, disabled, pressed }: {
   disabled?: boolean;
   pressed?: boolean;
 }) {
-  const color = variant === "answer" ? "bg-pri text-black"
+  const color = variant === "answer" ? "bg-pri text-on-pri"
     : variant === "end" ? "bg-red-600 text-white" : "bg-borderhl/50 text-txpri";
   return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed}
     className={`flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pri ${color}`}>
@@ -102,7 +102,7 @@ export default function AudioCallInterface() {
           {connected && call.connectedAt && <p aria-label="Call duration" className="mt-0.5 text-sm"><CallDuration connectedAt={call.connectedAt} /></p>}
         </div>
       </div>
-      {incoming && call.error && <p role="alert" className="mt-2 text-sm text-red-300">
+      {incoming && call.error && <p role="alert" className="mt-2 text-sm text-danger">
         {microphoneErrors.has(call.error) ? call.error : "Could not answer. Check your microphone and try again."}
       </p>}
       <div className="mt-4 flex flex-wrap justify-end gap-2">

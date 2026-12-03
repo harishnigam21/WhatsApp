@@ -114,7 +114,7 @@ export default function Contact({
               onClick={item.onClick}
               className="flex p-3 gap-4 rounded-xl items-center cursor-pointer hover:bg-bgsec active:bg-bgsec transition-all"
             >
-              <div className="rounded-full p-2 min-h-11 min-w-11 aspect-square bg-pri text-black">
+              <div className="rounded-full p-2 min-h-11 min-w-11 aspect-square bg-pri text-on-pri">
                 <item.icon className="size-full" />
               </div>
               <p>{item.name}</p>
@@ -130,7 +130,7 @@ export default function Contact({
             setShowContact(false);
           }}
         >
-          <div className="rounded-full overflow-hidden min-h-11 min-w-11 aspect-square bg-pri text-black">
+          <div className="rounded-full overflow-hidden min-h-11 min-w-11 aspect-square bg-pri text-on-pri">
             {user?.pic ? (
               <Image
                 loading="eager"

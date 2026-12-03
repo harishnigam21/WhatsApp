@@ -57,7 +57,7 @@ export default function NumberVerify({
             ) : (
               <button
                 onClick={handlSendOTP}
-                className="bg-pri text-txpri rounded-full py-2 px-5 font-semibold flex items-center text-sm cursor-pointer"
+                className="bg-pri text-on-pri rounded-full py-2 px-5 font-semibold flex items-center text-sm cursor-pointer"
               >
                 Next
               </button>

@@ -18,6 +18,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef } from "react";
 import type { getMainPanels } from "./mainPanels";
+import SiteThemeToggle from "./SiteThemeToggle";
 
 export default function SideBar({
   sidebarpop,
@@ -37,7 +38,7 @@ export default function SideBar({
   return (
     <section
       ref={menuRef}
-      className={`flex flex-col pt-3 items-center gap-1 bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)] ${mainLayout.sidebar ? "w-16 min-h-full p-2 border-r border-borderhl/40" : sidebarpop ? "fixed left-0 z-50 w-16 min-h-full p-2 border-r border-borderhl/40" : "hidden"}`}
+      className={`flex flex-col pt-3 items-center gap-1 bg-sidebar-surface ${mainLayout.sidebar ? "w-16 min-h-full p-2 border-r border-borderhl/40" : sidebarpop ? "fixed left-0 z-50 w-16 min-h-full p-2 border-r border-borderhl/40" : "hidden"}`}
     >
       <div className="flex flex-col items-center gap-1">
         {mainLayout.leftpart && !mainLayout.sidebar && sidebarpop && (
@@ -88,6 +89,7 @@ export default function SideBar({
           <Bot className="" size={24} />
         </div>
         <div className="flex flex-col items-center gap-4 pb-4">
+          <SiteThemeToggle />
           <div className="hover:bg-borderhl/30 active:bg-borderhl/30 rounded-full p-2.5 cursor-pointer transition-all">
             <Images className="" size={20}>
               <title>Media</title>

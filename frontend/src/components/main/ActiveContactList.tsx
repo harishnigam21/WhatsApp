@@ -63,7 +63,7 @@ function ActiveContactList({
       onContextMenu={handleContextMenu}
     >
       <div
-        className={`flex gap-3 px-2.5 py-3 rounded-xl cursor-pointer hover:bg-bgsec active:bg-bgsec ${(options || isSelected) && "bg-bgsec"} group transition-all`}
+        className={`group flex cursor-pointer gap-3 rounded-xl px-2.5 py-3 transition-colors ${options || isSelected ? "bg-chat-selection" : "hover:bg-bgsec active:bg-bgsec"}`}
       >
         <div className="min-w-12 min-h-12 max-w-12 max-h-12 flex justify-center items-center rounded-full self-center border overflow-hidden">
           {item?.pic ? (
@@ -91,13 +91,13 @@ function ActiveContactList({
                 {item.lastMessage.seen == "unseen" ? (
                   <Check size={14} className="mt-1 text-txsec" />
                 ) : item.lastMessage.seen == "seen" ? (
-                  <CheckCheck size={14} className="mt-1 text-blue-500" />
+                  <CheckCheck size={14} className="mt-1 text-read-receipt" />
                 ) : (
                   <CheckCheck size={14} className="mt-1 text-txsec" />
                 )}
               </div>
             )}
-            <small className="text-txpri/75 break-all line-clamp-1 flex items-center min-w-0">
+            <small className="text-txsec break-all line-clamp-1 flex items-center min-w-0">
               {hasAttachments ? (
                 <div className="mt-1 pr-1 flex flex-nowrap items-center gap-1">
                   <Paperclip size={16} />
@@ -119,7 +119,7 @@ function ActiveContactList({
           </small>
           <div className="flex items-center self-end gap-2">
             {isUnread && (
-              <div className="size-5 rounded-full flex justify-center items-center p-1 bg-pri font-bold text-black">
+              <div className="size-5 rounded-full flex justify-center items-center p-1 bg-pri font-bold text-on-pri">
                 <small>{item.unread}</small>
               </div>
             )}

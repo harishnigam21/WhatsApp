@@ -7,7 +7,9 @@ import Contact from "./Contact";
 import { usePathname } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { mergeInitialContacts, setActiveContact, setContact, type ActiveContact as ChatContact, type Contact as SavedContact } from "@/redux/slices/ChatSlice";
-import useApi from "@/hooks/useApi";
+import useApi, { type ApiResponse } from "@/hooks/useApi";
+
+type LoadedList = { owner: string; version: number };
 
 export default function LeftPart({
   sidebarpop,
@@ -26,19 +28,27 @@ export default function LeftPart({
   const userId = useAppSelector((state) => state.user.userInfo?._id);
   const authenticated = useAppSelector((state) => state.user.loginStatus === "authenticated");
   const { sendRequest } = useApi<ChatContact[] | SavedContact[]>();
-  const [contactsOwner, setContactsOwner] = useState<string>();
   const syncVersion = useAppSelector((state) => state.chat.sync.version);
-  const loadedChatVersion = useRef(syncVersion);
-  const loadedContactsVersion = useRef(syncVersion);
+  const loadedChats = useRef<LoadedList | null>(null);
+  const loadedContacts = useRef<LoadedList | null>(null);
+  const pending = useRef(new Map<string, Promise<ApiResponse<ChatContact[] | SavedContact[]>>>());
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (!mainLayout.leftpart || !authenticated || !userId ||
-      (showContact && contactsOwner === userId && loadedContactsVersion.current === syncVersion)) return;
-    let active = true;
+    if (!mainLayout.leftpart || !authenticated || !userId) return;
+    const loaded = showContact ? loadedContacts : loadedChats;
     setError("");
+    if (loaded.current?.owner === userId && loaded.current.version === syncVersion) return;
+
+    let active = true;
     const path = showContact ? "api/users/contacts" : "api/users/active-contacts";
-    void sendRequest(path).then((response) => {
+    const key = `${userId}:${syncVersion}:${path}`;
+    let request = pending.current.get(key);
+    if (!request) {
+      request = sendRequest(path).finally(() => pending.current.delete(key));
+      pending.current.set(key, request);
+    }
+    void request.then((response) => {
       if (!active) return;
       if (!response.success || !Array.isArray(response.data)) {
         setError(showContact ? "Could not load contacts." : "Could not load chats.");
@@ -46,16 +56,14 @@ export default function LeftPart({
       }
       if (showContact) {
         dispatch(setContact(response.data as SavedContact[]));
-        loadedContactsVersion.current = syncVersion;
-        setContactsOwner(userId);
       } else {
         const chats = response.data as ChatContact[];
-        dispatch(loadedChatVersion.current === syncVersion ? mergeInitialContacts(chats) : setActiveContact(chats));
-        loadedChatVersion.current = syncVersion;
+        dispatch(loaded.current || syncVersion !== 0 ? setActiveContact(chats) : mergeInitialContacts(chats));
       }
+      loaded.current = { owner: userId, version: syncVersion };
     });
     return () => { active = false; };
-  }, [attempt, authenticated, contactsOwner, dispatch, mainLayout.leftpart, sendRequest, showContact, syncVersion, userId]);
+  }, [attempt, authenticated, dispatch, mainLayout.leftpart, sendRequest, showContact, syncVersion, userId]);
 
   useEffect(() => {
     if (pathname == "/contact") {
