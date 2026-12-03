@@ -8,6 +8,7 @@ import {
   addSenderMessage,
   bulkAddContact,
   clearUnread,
+  updateChatUnread,
   Contact,
   deleteMsgR,
   markAllSeen,
@@ -150,6 +151,9 @@ export const socketMiddleware: Middleware =
         socket.on("seenDone", (data) => {
           const { msg_id, receiver_id, lastSeen } = data;
           store.dispatch(markSeen({ msg_id, receiver_id, lastSeen }));
+        });
+        socket.on("chatUnreadUpdated", (data: { contactId: string; unread: number }) => {
+          store.dispatch(updateChatUnread(data));
         });
         socket.on("semiSeenDone", (data) => {
           const { messageIds, receiver_id } = data;

@@ -324,6 +324,11 @@ const ChatSlice = createSlice({
       if (findInActiveContact !== -1)
         state.activeContacts[findInActiveContact].unread = 0;
     },
+    updateChatUnread: (state, action: PayloadAction<{ contactId: string; unread: number }>) => {
+      const { contactId, unread } = action.payload;
+      const chat = state.activeContacts.find(({ _id }) => _id === contactId);
+      if (chat) chat.unread = unread;
+    },
     setCachedUrls: (state, action: PayloadAction<Record<string, string>>) => {
       const payload = action.payload;
       state.cachedUrls = { ...state.cachedUrls, ...payload };
@@ -490,6 +495,7 @@ export const {
   markAllSeen,
   markSeen,
   clearUnread,
+  updateChatUnread,
   markUserOffline,
   markUserOnline,
   markSemiSeen,

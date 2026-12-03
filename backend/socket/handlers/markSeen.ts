@@ -17,7 +17,7 @@ export function markSeen(io: Server, socket: Socket) {
         sender_id.toString(),
         receiver_id.toString(),
       ].sort();
-      const [message] = await Promise.all([
+      const [message, conversation] = await Promise.all([
         Message.findOneAndUpdate(
           {
             _id: msg_id,
@@ -38,10 +38,16 @@ export function markSeen(io: Server, socket: Socket) {
               ),
             },
           },
+          { returnDocument: "after" },
         ),
       ]);
       const senderSocket = userSocketIds.get(sender_id);
       if (!message) throw new Error("No message found");
+      const readerDevices = userSocketIds.get(receiver_id);
+      if (readerDevices?.size && conversation) {
+        const unread = conversation.unreadCounts?.get(receiver_id)?.length ?? 0;
+        io.to([...readerDevices]).emit("chatUnreadUpdated", { contactId: sender_id, unread });
+      }
       acknowledge?.({
         seen: { msg_id, success: true },
       });

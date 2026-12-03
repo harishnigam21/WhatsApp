@@ -51,6 +51,10 @@ export function seenAll(io: Server, socket: Socket) {
         }
       });
 
+      const readerDevices = userSocketIds.get(receiver_id);
+      if (readerDevices?.size) {
+        io.to([...readerDevices]).emit("chatUnreadUpdated", { contactId: sender_id, unread: 0 });
+      }
       const receiverSocket = userSocketIds.get(sender_id);
       acknowledge?.({
         seenAll: { success: true, allSeenOf: sender_id },
@@ -69,6 +73,8 @@ export function seenAll(io: Server, socket: Socket) {
           message: "Failed to mark seen",
         },
       });
+    } finally {
+      await session.endSession();
     }
   });
 }
