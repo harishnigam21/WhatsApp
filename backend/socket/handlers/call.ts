@@ -3,15 +3,16 @@ import { checkCallRate, type CheckCallRate } from "../services/callRateLimiter";
 import { Server, Socket } from "socket.io";
 import { userSocketIds } from "../services/userSocketIds";
 import {
-  clearCallTimeout,
+  acceptCallSession,
   createCallSession,
+  finalizeCallSession,
   getCallSession,
   getUserActiveCallId,
-  removeCallSession,
   startCallTimeout,
 } from "../services/callSessionManager";
 import type {
   CallParticipant,
+  CallEndReason,
   CallParticipantAvailability,
   CallParticipantDisconnectedEvent,
   CallParticipantReconnectedEvent,
@@ -62,13 +63,11 @@ const endAcceptedCall = (
   io: Server,
   session: CallSession,
   endedBy: string,
-  reason: "hangup" | "participant_disconnected",
+  reason: "hangup" | "participant_disconnected" | "caller_cancelled" |
+    Extract<CallEndReason, "media_failed" | "ice_recovery_exhausted">,
   requestingSocketId?: string,
 ) => {
-  const endedAt = new Date();
-  session.status = "ended";
-  session.endedAt = endedAt;
-  removeCallSession(session.callId);
+  const endedAt = finalizeCallSession(session, "ended", reason, endedBy);
 
   const acceptedDurationSeconds = session.acceptedAt
     ? Math.max(0, Math.floor((endedAt.getTime() - session.acceptedAt.getTime()) / 1000))
@@ -79,7 +78,7 @@ const endAcceptedCall = (
     endedAt: endedAt.toISOString(),
     acceptedDurationSeconds,
     durationSeconds: acceptedDurationSeconds,
-    reason,
+    reason: reason === "participant_disconnected" ? reason : "hangup",
   };
   const recipients = new Set([session.callerSocketId]);
   if (session.receiverSocketId) recipients.add(session.receiverSocketId);
@@ -87,14 +86,12 @@ const endAcceptedCall = (
   io.to([...recipients]).emit("call:ended", payload);
 };
 
-const cancelRingingCall = (io: Server, session: CallSession, reason?: string) => {
-  session.status = "cancelled";
-  session.endedAt = new Date();
-  removeCallSession(session.callId);
+const cancelRingingCall = (io: Server, session: CallSession, reason?: "caller_disconnected") => {
+  const endedAt = finalizeCallSession(session, "cancelled", reason ?? "caller_cancelled", session.callerId);
   const payload = {
     callId: session.callId,
     callerId: session.callerId,
-    cancelledAt: session.endedAt.toISOString(),
+    cancelledAt: endedAt.toISOString(),
     reason,
   };
   io.to([...session.receiverSocketIds]).emit("call:cancelled", payload);
@@ -140,6 +137,7 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
         callerSocketId: socket.id,
         receiverSocketIds: receiverSockets,
         type,
+        attemptId,
       });
 
       if (!result.success) {
@@ -151,8 +149,6 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
       }
 
       const { session } = result;
-      session.initiationAttemptId = attemptId;
-
       startCallTimeout(session.callId, () => {
         const currentSession = getCallSession(session.callId);
 
@@ -161,15 +157,13 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
           return;
         }
 
-        currentSession.status = "missed";
-        currentSession.endedAt = new Date();
-        removeCallSession(session.callId);
+        const endedAt = finalizeCallSession(currentSession, "missed", "ringing_timeout");
 
         // Notify caller
         io.to(currentSession.callerSocketId).emit("call:timeout", {
           callId: currentSession.callId,
           receiverId: currentSession.receiverId,
-          endedAt: currentSession.endedAt,
+          endedAt,
         });
 
         // Notify all receiver devices
@@ -177,7 +171,7 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
           io.to(receiverSocketId).emit("call:missed", {
             callId: currentSession.callId,
             callerId: currentSession.callerId,
-            endedAt: currentSession.endedAt,
+            endedAt,
           });
         }
       });
@@ -274,15 +268,7 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
         });
         return;
       }
-      clearCallTimeout(session.callId);
-      // Mark the call as accepted
-      session.status = "accepted";
-      session.receiverSocketId = socket.id;
-      session.acceptedAt = new Date();
-      session.receiverRecovery = {
-        tokenHash: payload.recoveryTokenHash,
-        disconnectedAt: null,
-      };
+      acceptCallSession(session, socket.id, payload.recoveryTokenHash);
       // Notify caller
       io.to(session.callerSocketId).emit("call:accepted", {
         callId: session.callId,
@@ -349,15 +335,13 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
         });
         return;
       }
-      session.status = "rejected";
-      session.endedAt = new Date();
-      removeCallSession(session.callId);
+      const rejectedAt = finalizeCallSession(session, "rejected", "rejected", receiverId);
 
       // Notify caller
       io.to(session.callerSocketId).emit("call:rejected", {
         callId: session.callId,
         receiverId,
-        rejectedAt: session.endedAt,
+        rejectedAt,
       });
 
       // Notify the receiver's other devices
@@ -371,7 +355,7 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
 
       socket.emit("call:rejected", {
         callId: session.callId,
-        rejectedAt: session.endedAt,
+        rejectedAt,
       });
     } catch (error) {
       console.error("Call rejection error:", error);
@@ -395,7 +379,7 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
 
     // Acceptance may already have committed while the caller was cancelling.
     if (session.status === "accepted") {
-      endAcceptedCall(io, session, callerId, "hangup");
+    endAcceptedCall(io, session, callerId, "caller_cancelled");
     } else if (session.status === "ringing") {
       cancelRingingCall(io, session);
     }
@@ -453,7 +437,9 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
     reply?.({ success: true, outcome: "ended" });
   });
 
-  registerCallMediaHandlers(io, socket, limit);
+  registerCallMediaHandlers(io, socket, limit, (session, reason) => {
+    endAcceptedCall(io, session, socket.data.userId as string, reason, socket.id);
+  });
 
   socket.on(
     "call:recover",
@@ -705,13 +691,11 @@ export const handleCallSocketDisconnect = (io: Server, socket: Socket) => {
       return;
     }
 
-    session.status = "missed";
-    session.endedAt = new Date();
-    removeCallSession(callId);
+    const endedAt = finalizeCallSession(session, "missed", "receiver_disconnected", userId);
     io.to(session.callerSocketId).emit("call:unavailable", {
       callId,
       receiverId: userId,
-      endedAt: session.endedAt.toISOString(),
+      endedAt: endedAt.toISOString(),
       reason: "receiver_disconnected",
     });
   }
@@ -735,6 +719,7 @@ const handleAcceptedCallDisconnect = (
   const disconnectedAt = new Date();
 
   recovery.disconnectedAt = disconnectedAt;
+  delete session.mediaConnectedReports?.[participant];
 
   const disconnectedUserId =
     participant === "caller" ? session.callerId : session.receiverId;

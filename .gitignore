@@ -11,6 +11,7 @@ tests
 !/tests/support.cjs
 !/tests/turn-credentials.test.cjs
 !/tests/ice-configuration.test.cjs
+!/tests/call-persistence.test.cjs
 backend/package-lock.json
 frontend/package-lock.json
 backend/serviceAccountKey.json

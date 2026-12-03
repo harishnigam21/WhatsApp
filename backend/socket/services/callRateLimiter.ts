@@ -7,6 +7,7 @@ export const callRateLimits = {
   sdp: { limit: 24, windowMs: 10_000 },
   ice: { limit: 400, windowMs: 5_000 },
   iceServers: { limit: 10, windowMs: 60_000 },
+  mediaReport: { limit: 12, windowMs: 30_000 },
 } as const;
 
 export type CallRateCategory = keyof typeof callRateLimits;

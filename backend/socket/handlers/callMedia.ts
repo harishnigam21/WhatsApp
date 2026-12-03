@@ -1,11 +1,12 @@
 import type { Server, Socket } from "socket.io";
 import type {
+  CallEndReason,
   CallMediaCandidate,
   CallMediaReference,
   CallParticipant,
   CallSession,
 } from "../../types/call.types";
-import { getCallSession } from "../services/callSessionManager";
+import { getCallSession, reportCallMediaConnected } from "../services/callSessionManager";
 import { checkCallRate, type CheckCallRate, type CallRateCategory } from "../services/callRateLimiter";
 
 type MediaError =
@@ -19,7 +20,14 @@ type MediaError =
 type Acknowledge = (result: { success: true } | { success: false; reason: MediaError }) => void;
 const MAX_CANDIDATES = 128;
 
-export const registerCallMediaHandlers = (io: Server, socket: Socket, limit: CheckCallRate = checkCallRate) => {
+type ReportedMediaFailure = Extract<CallEndReason, "media_failed" | "ice_recovery_exhausted">;
+
+export const registerCallMediaHandlers = (
+  io: Server,
+  socket: Socket,
+  limit: CheckCallRate,
+  onMediaFailure: (session: CallSession, reason: ReportedMediaFailure) => void,
+) => {
   const getBinding = (callId: string) => {
     const session = getCallSession(callId);
     if (!session || session.status !== "accepted" || !session.receiverSocketId) return;
@@ -38,13 +46,16 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket, limit: Che
     const ready = socket.connected && !session.callerRecovery.disconnectedAt &&
       session.receiverRecovery?.disconnectedAt === null &&
       io.sockets.sockets.has(peerId);
-    return { session, role, peerId, ready };
+    const recovery = role === "caller" ? session.callerRecovery : session.receiverRecovery;
+    const localReady = socket.connected && recovery?.disconnectedAt === null;
+    return { session, role, peerId, ready, localReady };
   };
 
   const register = <T extends CallMediaReference>(
     name: string,
     category: CallRateCategory,
     handle: (payload: T, binding: { session: CallSession; role: CallParticipant; peerId: string }) => MediaError | void,
+    requiresPeer = true,
   ) => {
     socket.on(name, (payload: T, ack?: Acknowledge) => {
       const reply = typeof ack === "function" ? ack : undefined;
@@ -60,7 +71,7 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket, limit: Che
       }
       const binding = getBinding(payload.callId);
       const reason = !binding ? "unauthorized" :
-        !binding.ready ? "signaling_unavailable" : handle(payload, binding);
+        !(requiresPeer ? binding.ready : binding.localReady) ? "signaling_unavailable" : handle(payload, binding);
       if (reason) reply?.({ success: false, reason });
       else reply?.({ success: true });
     });
@@ -143,6 +154,22 @@ export const registerCallMediaHandlers = (io: Server, socket: Socket, limit: Che
       io.to(peerId).emit("call:request-media-recovery", { callId, generation, requestId });
     },
   );
+
+  register<CallMediaReference>("call:media-connected", "mediaReport", ({ generation }, { session, role }) => {
+    if (generation !== session.mediaNegotiation?.generation) return "stale_generation";
+    if (!session.mediaNegotiation.answer) return "invalid_payload";
+    reportCallMediaConnected(session, generation, role, socket.id);
+  });
+
+  const registerMediaFailure = (event: string, reason: ReportedMediaFailure, minimumGeneration: number) =>
+    register<CallMediaReference>(event, "mediaReport", ({ generation }, { session }) => {
+      if (generation !== (session.mediaNegotiation?.generation ?? 0)) return "stale_generation";
+      if (generation < minimumGeneration) return "invalid_payload";
+      onMediaFailure(session, reason);
+    }, false);
+
+  registerMediaFailure("call:media-failed", "media_failed", 0);
+  registerMediaFailure("call:ice-recovery-exhausted", "ice_recovery_exhausted", 2);
 
   register<CallMediaReference>("call:sync-media", "replay", ({ callId }, { session, role }) => {
     const current = session.mediaNegotiation;

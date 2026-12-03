@@ -1,6 +1,18 @@
 export type CallType = "audio" | "video";
 export type CallParticipant = "caller" | "receiver";
 
+export const callRecordStatuses = [
+  "ringing", "accepted", "connected", "completed", "missed", "rejected", "cancelled", "failed",
+] as const;
+export type CallRecordStatus = (typeof callRecordStatuses)[number];
+
+export const callEndReasons = [
+  "hangup", "rejected", "caller_cancelled", "caller_disconnected",
+  "ringing_timeout", "receiver_disconnected", "participant_disconnected",
+  "media_failed", "ice_recovery_exhausted",
+] as const;
+export type CallEndReason = (typeof callEndReasons)[number];
+
 export interface CallMediaReference {
   callId: string;
   generation: number;
@@ -103,7 +115,13 @@ export interface CallSession {
 
   createdAt: Date;
   acceptedAt?: Date;
+  connectedAt?: Date;
   endedAt?: Date;
+  mediaConnectedReports?: {
+    generation: number;
+    caller?: string;
+    receiver?: string;
+  };
 
   callerRecovery: CallParticipantRecovery;
   receiverRecovery?: CallParticipantRecovery;

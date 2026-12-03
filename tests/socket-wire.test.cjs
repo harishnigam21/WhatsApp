@@ -14,6 +14,8 @@ const { createSocketPolicy } = require("../backend/socket/services/socketPolicy.
 const { userSocketIds } = require("../backend/socket/services/userSocketIds.ts");
 
 test("real loopback sockets reconnect, rebind, and deliver acknowledged hang-up", { timeout: 5000 }, async (t) => {
+  const persistence = require("../backend/socket/services/callPersistence.ts");
+  t.mock.method(persistence, "persistCallRecord", () => {});
   const http = createServer();
   const io = new Server(http);
   const origin = "https://frontend.test";
