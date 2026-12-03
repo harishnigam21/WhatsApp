@@ -59,13 +59,15 @@ import { handleDeleteMessage } from "@/services/MessageDelete";
 import ContactInfo from "./ContactInfo";
 import { NextMessages } from "@/services/NextMessages";
 import { FullLoading } from "@/app/(main)/[cid]/loading";
-import InviteContact from "../contact/InviteContact";
+import InviteContact, { type InviteRecipient } from "../contact/InviteContact";
 import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 
 export default function RightPart({
   children,
+  inviteRecipient,
 }: {
   children?: React.ReactNode;
+  inviteRecipient?: InviteRecipient | null;
 }) {
   const optionItem = [
     { icon: Video, name: "Video Call" },
@@ -573,7 +575,7 @@ export default function RightPart({
   const { handleDelete, loading: deleteLoading } = handleDeleteMessage();
 
   if (inviteTemplate) {
-    return <InviteContact />;
+    return <InviteContact recipient={inviteRecipient} />;
   }
   if (!selectedContact) return;
 

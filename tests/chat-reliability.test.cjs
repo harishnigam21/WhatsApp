@@ -38,15 +38,24 @@ test("a sent message synced to another browser creates a chat without adding unr
   assert.deepEqual(state.selectedContact.messages, [data]);
 });
 
-test("contact library queries keep stars and deleted messages scoped to the signed-in user", async (t) => {
+test("chat library and invitation lookups are scoped to the signed-in user", async (t) => {
   const owner = new mongoose.Types.ObjectId();
   const contact = new mongoose.Types.ObjectId();
   let filter;
+  let savedContactFilter;
+  let profile = { _id: contact };
+  const saved = { name: "Saved contact", fullPhone: "+12025550101" };
+  const queryResult = (value) => ({ select: () => ({ lean: async () => value }) });
   const originalLoad = Module._load;
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (parent?.filename.endsWith("controllers\\Chat.ts") || parent?.filename.endsWith("controllers/Chat.ts")) {
       if (name === "../models/Message") return { aggregate: async ([stage]) => { filter = stage.$match; return []; } };
-      if (name === "../config/redis_connect") return { get: async () => JSON.stringify({ _id: contact }) };
+      if (name === "../config/redis_connect") return { get: async () => profile && JSON.stringify(profile) };
+      if (name === "../models/User") return { findById: () => queryResult(null), findOne: () => queryResult(null) };
+      if (name === "../models/Contacts") return { findOne: (value) => {
+        savedContactFilter = value;
+        return queryResult(String(value.userId) === String(owner) ? saved : null);
+      } };
     }
     return originalLoad.call(this, name, parent, ...args);
   });
@@ -67,6 +76,15 @@ test("contact library queries keep stars and deleted messages scoped to the sign
   await getChat(request, response);
   assert.ok(filter.content.test("a.*"));
   assert.ok(!filter.content.test("abc"));
+
+  profile = null;
+  request.query = {};
+  await getChat(request, response);
+  assert.equal(response.code, 404);
+  assert.deepEqual(savedContactFilter, { _id: String(contact), userId: owner });
+  assert.deepEqual(response.body.inviteContact, saved);
+  await getChat({ ...request, user: { _id: new mongoose.Types.ObjectId() } }, response);
+  assert.equal(response.body.inviteContact, null);
 });
 
 test("chat pagination validates limits and encodes both parts of its ordering key", () => {

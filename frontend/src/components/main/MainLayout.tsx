@@ -28,7 +28,7 @@ export default function MainLayout({
   const selectedContactLoading = useAppSelector((store) => store.chat.selectedContactLoading);
   const rightPartActive = useAppSelector((store) => store.chat.rightPartActive);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
-  const conversationActive = rightPartActive || selectedContactLoading;
+  const conversationActive = inviteTemplate || rightPartActive || selectedContactLoading;
   const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
   useEffect(() => {
     dispatch(updateMainLayout(getMainPanels(swidth, showCalls, conversationActive)));

@@ -12,14 +12,15 @@ export default function ContactList({
 }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
+  const openContact = () => {
+    dispatch(setSelectedContactLoading(true));
+    router.push(`/c=${item._id}`);
+    setShowContact(false);
+  };
 
   return (
     <div
-      onClick={() => {
-        dispatch(setSelectedContactLoading(true));
-        router.push(`/c=${item._id}`);
-        setShowContact(false);
-      }}
+      onClick={openContact}
       className="flex p-3 gap-4 rounded-xl items-center cursor-pointer hover:bg-bgsec active:bg-bgsec transition-all"
     >
       <div className="rounded-full overflow-hidden min-h-11 min-w-11 aspect-square bg-pri/70 text-txpri">
@@ -41,9 +42,11 @@ export default function ContactList({
       <p className="grow break-all line-clamp-1">{item.name}</p>
       {!item.member && (
         <button
+          type="button"
           title="Send Invitation"
           onClick={(e) => {
             e.stopPropagation();
+            openContact();
           }}
           className="hover:border hover:border-pri rounded-full text-xs py-0.5 px-1 text-pri transition-all font-semibold cursor-pointer"
         >

@@ -42,9 +42,19 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       }
     }
     if (!user) {
-      return res
-        .status(404)
-        .json({ message: "No such user found", invite: true });
+      const contact = !cursor && !view && await Contacts.findOne({ _id: id, userId: req.user!._id })
+        .select("name fullPhone").lean();
+      if (contact) {
+        user = await User.findOne({ fullPhone: contact.fullPhone })
+          .select("name pic banner phone phoneCode fullPhone bio lastSeen").lean();
+      }
+      if (!user) {
+        return res.status(404).json({
+          message: "No such user found",
+          invite: true,
+          inviteContact: contact ? { name: contact.name, fullPhone: contact.fullPhone } : null,
+        });
+      }
     }
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
@@ -126,7 +136,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
     const nextCursor = messages.length > limit ? encodeChatCursor(messages[limit - 1]) : null;
     if (nextCursor) messages.pop();
     messages.reverse();
-    const status = userSocketIds.has(id);
+    const status = userSocketIds.has(targetId.toString());
     const data = cursor || view
       ? { messages, next: nextCursor }
       : {

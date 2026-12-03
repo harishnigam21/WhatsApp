@@ -1,137 +1,215 @@
-"use client";
+﻿"use client";
+
 import {
   clearSelectedContact,
   setRightPartActive,
 } from "@/redux/slices/ChatSlice";
 import { setInviteTemplate } from "@/redux/slices/LayoutSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Copy, MessageSquare, Share2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-export default function InviteContact() {
-  const [phone, setPhone] = useState<boolean>(false);
-  const mainLayout = useAppSelector((store) => store.layout.mainLayout);
-  const [mounted, setMounted] = useState(false);
+export interface InviteRecipient {
+  name?: string;
+  fullPhone: string;
+}
+
+const flightPath =
+  "M28 90 C28 48 76 48 100 90 C124 132 172 132 172 90 C172 48 124 48 100 90 C76 132 28 132 28 90";
+
+function InviteIllustration() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 240 190"
+      fill="none"
+      className="mx-auto h-36 w-full max-w-56 text-pri sm:h-40"
+    >
+      <path
+        d={flightPath}
+        transform="rotate(-38 100 90)"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeDasharray="6 5"
+        opacity=".8"
+      />
+      <g stroke="currentColor" strokeWidth="5" strokeLinecap="round">
+        <circle
+          cx="84"
+          cy="65"
+          r="17"
+          className="motion-safe:animate-light-bounce"
+        />
+        <path d="M50 133 C50 108 65 96 84 96 C103 96 118 108 118 133" />
+        <path
+          d="M135 106 H169 M152 89 V123"
+          className="motion-safe:animate-pulse"
+        />
+      </g>
+      <g transform="rotate(-38 100 90)" className="motion-reduce:hidden">
+        <g>
+          <animateMotion
+            dur="5s"
+            repeatCount="indefinite"
+            rotate="auto"
+            path={flightPath}
+          />
+          <path
+            d="M-10 -6 L13 0 L-10 6 L-5 0 Z"
+            fill="currentColor"
+            stroke="currentColor"
+          />
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+function invitationUrl(origin: string) {
+  try {
+    const url = new URL(process.env.NEXT_PUBLIC_APP_ORIGIN || origin);
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return new URL("/login", url.origin).href;
+    }
+  } catch {
+    // Fall back to the current web app if deployment configuration is missing or invalid.
+  }
+  return new URL("/login", origin).href;
+}
+
+export default function InviteContact({
+  recipient,
+}: {
+  recipient?: InviteRecipient | null;
+}) {
+  const [link, setLink] = useState("");
+  const [canShare, setCanShare] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [showCopyField, setShowCopyField] = useState(false);
+  const visible = useAppSelector((store) => store.layout.mainLayout.rightpart);
   const dispatch = useAppDispatch();
   const router = useRouter();
+
   useEffect(() => {
-    setMounted(true);
-
-    const timer = setInterval(() => {
-      setPhone((prev) => !prev);
-    }, 2000);
-
-    return () => {
-      clearInterval(timer);
-      dispatch(setInviteTemplate(false));
-    };
+    setLink(invitationUrl(window.location.origin));
+    setCanShare(typeof navigator.share === "function");
   }, []);
 
+  const appName = process.env.NEXT_PUBLIC_PROJECT_NAME || "the chat app";
+  const label =
+    recipient?.name?.trim() || recipient?.fullPhone || "this contact";
+  const phone = recipient?.fullPhone?.replace(/[\s()-]/g, "") ?? "";
+  const smsNumber = /^\+[1-9]\d{6,14}$/.test(phone) ? phone : "";
+  const message = `Join me on ${appName}: ${link}`;
+  const localLink =
+    link && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(link).hostname);
+
+  const copyInvitation = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setFeedback("Invitation copied.");
+      setShowCopyField(false);
+    } catch {
+      setShowCopyField(true);
+      setFeedback("Copy the invitation from the field below.");
+    }
+  };
+
+  const shareInvitation = async () => {
+    try {
+      await navigator.share({ text: `Join me on ${appName}`, url: link });
+      setFeedback("Invitation shared.");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      await copyInvitation();
+    }
+  };
+
+  function backToChats() {
+    dispatch(setInviteTemplate(false));
+    dispatch(setRightPartActive(false));
+    dispatch(clearSelectedContact());
+    router.replace("/");
+  }
+
+  if (!visible) return null;
+
   return (
-    mounted && (
-      <section
-        className={`${mainLayout.rightpart ? "w-full grow flex flex-col items-center justify-center bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)]" : "hidden"} p-4`}
+    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center overflow-y-auto bg-chat-canvas px-4 py-12 md:py-6">
+      <button
+        type="button"
+        aria-label="Back to chats"
+        onClick={backToChats}
+        className="absolute left-3 top-3 grid size-10 place-items-center rounded-full hover:bg-borderhl/25 md:hidden"
       >
-        <div
-          className="absolute top-1 left-1 cursor-pointer rounded-full p-1 hover:bg-borderhl/40 active:bg-borderhl/40 md:hidden"
-          onClick={() => {
-            dispatch(setRightPartActive(false));
-            dispatch(clearSelectedContact());
-            router.replace("/");
-          }}
-        >
-          <ArrowLeft />
+        <ArrowLeft size={21} aria-hidden />
+      </button>
+      <div className="my-auto w-full max-w-sm space-y-4 rounded-3xl border border-borderhl/35 bg-chat-list p-5 text-center sm:p-7">
+        <InviteIllustration />
+        <div className="space-y-1">
+          <h1 className="wrap-break-word text-xl font-semibold">Invite {label}</h1>
+          <p className="text-sm text-txsec">
+            {label === "this contact"
+              ? "This contact hasn’t"
+              : `${label} hasn’t`}{" "}
+            joined yet. Share an invitation so you can chat here.
+          </p>
+          {recipient?.fullPhone && (
+            <p className="pt-1 text-sm tabular-nums text-txsec">
+              {recipient.fullPhone}
+            </p>
+          )}
         </div>
-        <div className="w-full max-w-87 rounded-2xl p-4 flex flex-col items-center bg-bgpri/25">
-          <div className="w-50 h-35 mb-8">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 240 190"
-              width="240"
-              height="190"
-              fill="none"
+        <div className="grid gap-2">
+          {smsNumber && link && (
+            <a
+              href={`sms:${smsNumber}?body=${encodeURIComponent(message)}`}
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-pri px-4 text-sm font-semibold text-on-pri hover:brightness-110"
             >
-              <defs>
-                <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
-                  <stop stopColor="var(--color-pri)" />
-                  <stop offset="1" stopColor="var(--color-pri)" />
-                </linearGradient>
-              </defs>
-
-              {/* <!-- Diagonal infinity loop --> */}
-              <g transform="rotate(-38 100 90)">
-                <path
-                  d="M28 90
-         C28 48 76 48 100 90
-         C124 132 172 132 172 90
-         C172 48 124 48 100 90
-         C76 132 28 132 28 90"
-                  stroke="url(#blue)"
-                  strokeWidth="3"
-                  strokeDasharray="6 5"
-                  opacity=".8"
-                />
-              </g>
-
-              {/* <!-- Add Contact icon --> */}
-              <g
-                stroke="url(#blue)"
-                strokeWidth="5"
-                strokeLinecap="round"
-                fill="none"
-              >
-                <circle
-                  cx="84"
-                  cy="65"
-                  r="17"
-                  className="animate-light-bounce"
-                ></circle>
-
-                <path
-                  d="M50 133
-             C50 108 65 96 84 96
-             C103 96 118 108 118 133"
-                />
-
-                <path
-                  d="M135 106 H169 M152 89 V123"
-                  className="animate-pulse"
-                ></path>
-              </g>
-
-              {/* <!-- Flying plane --> */}
-              <g transform="rotate(-38 100 90)">
-                <g>
-                  <animateMotion
-                    dur="5s"
-                    repeatCount="indefinite"
-                    rotate="auto"
-                    path="M28 90
-              C28 48 76 48 100 90
-              C124 132 172 132 172 90
-              C172 48 124 48 100 90
-              C76 132 28 132 28 90"
-                  />
-
-                  <path
-                    d="M-10 -6 L13 0 L-10 6 L-5 0 Z"
-                    fill="var(--color-pri)"
-                    stroke="var(--color-pri)"
-                  />
-                </g>
-              </g>
-            </svg>
-          </div>
-          <p className="text-xl text-center">Not Registered</p>
-          <small className="text-txpri/75 text-[14px] text-center mt-1">
-            To start conversation, you have to send Invitation to this Contact.
-          </small>
-          <button className="bg-pri/50 rounded-full py-1 px-3 text-sm font-medium tracking-tighter mt-6 cursor-pointer">
-            Invite
+              <MessageSquare size={17} aria-hidden /> Send by SMS
+            </a>
+          )}
+          {canShare && (
+            <button
+              type="button"
+              disabled={!link}
+              onClick={() => void shareInvitation()}
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-borderhl/50 px-4 text-sm font-medium hover:bg-bgsec"
+            >
+              <Share2 size={17} aria-hidden /> Share invitation
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!link}
+            onClick={() => void copyInvitation()}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-borderhl/50 px-4 text-sm font-medium hover:bg-bgsec"
+          >
+            <Copy size={17} aria-hidden /> Copy invitation
           </button>
         </div>
-      </section>
-    )
+        {localLink && (
+          <p className="text-xs text-txsec">
+            This link points to localhost. Use the public app address to invite
+            someone on another device.
+          </p>
+        )}
+        {feedback && (
+          <p role="status" className="text-sm text-txsec">
+            {feedback}
+          </p>
+        )}
+        {showCopyField && (
+          <textarea
+            readOnly
+            aria-label="Invitation text"
+            value={message}
+            onFocus={(event) => event.currentTarget.select()}
+            className="w-full rounded-lg border border-borderhl/50 bg-bgpri p-2 text-sm"
+          />
+        )}
+      </div>
+    </section>
   );
 }

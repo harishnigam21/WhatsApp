@@ -36,11 +36,12 @@ export default function Shell({
   }, [dataChat?._id, router, sync]);
 
   useEffect(() => {
+    dispatch(setInviteTemplate(invite));
     if (invite) {
+      dispatch(clearSelectedContact());
       dispatch(setRightPartActive(true));
-      dispatch(setInviteTemplate(true));
       dispatch(setSelectedContactLoading(false));
-      return;
+      return () => { dispatch(setInviteTemplate(false)); };
     }
     if (!dataChat) {
       dispatch(clearSelectedContact());
@@ -54,7 +55,7 @@ export default function Shell({
     return () => {
       dispatch(clearSelectedContact());
     };
-  }, [dispatch, dataChat]);
+  }, [dispatch, dataChat, invite, router]);
   useEffect(() => {
     if (!dataChat) return;
     const selected = activeContacts.find((item) => item._id == dataChat._id);
