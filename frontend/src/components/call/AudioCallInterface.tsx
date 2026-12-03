@@ -7,6 +7,7 @@ import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { acceptCall, cancelCall, endCall, isActiveCall, rejectCall, toggleMute } from "@/redux/callActions";
 import type { CallState } from "@/redux/slices/CallSlice";
 import CallDuration from "./CallDuration";
+import CallAudioOutput from "./CallAudioOutput";
 
 const outcomes: Partial<Record<CallState["status"], string>> = {
   ended: "Call ended", failed: "Call failed", missed: "Call unanswered",
@@ -113,6 +114,7 @@ export default function AudioCallInterface() {
           </>
         )}
       </div>
+      {connected && <CallAudioOutput key={call.callId} />}
     </section>
   );
 }

@@ -1,5 +1,7 @@
 import { iceConfigurationService } from "./IceConfigurationService";
 
+type AudioOutputPicker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
+
 class WebRTCService {
   private localStream: MediaStream | null = null;
 
@@ -102,6 +104,27 @@ class WebRTCService {
     } catch {
       return false;
     }
+  }
+
+  getAudioOutputId(): string {
+    return this.remoteAudio?.sinkId ?? "";
+  }
+
+  async setAudioOutput(deviceId?: string): Promise<MediaDeviceInfo | undefined> {
+    const audio = this.remoteAudio;
+    if (!audio || typeof audio.setSinkId !== "function") {
+      throw new Error("Call audio output is unavailable. Use your device’s audio controls.");
+    }
+    let selected: MediaDeviceInfo | undefined;
+    if (deviceId === undefined) {
+      const devices = navigator.mediaDevices as AudioOutputPicker | undefined;
+      if (!devices?.selectAudioOutput) throw new Error("The browser’s output picker is unavailable.");
+      selected = await devices.selectAudioOutput();
+      deviceId = selected.deviceId;
+    }
+    if (this.remoteAudio !== audio) return;
+    await audio.setSinkId(deviceId);
+    return this.remoteAudio === audio ? selected : undefined;
   }
 
   async getMicrophonePermission(): Promise<PermissionState | "unknown"> {

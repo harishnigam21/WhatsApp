@@ -652,12 +652,14 @@ test("repeated media sessions close peers, detach audio and stop local and remot
   const peers = [];
   const players = [];
   const input = [];
+  const oldOutputPicker = deferred();
+  let pendingOutput;
   const track = (id) => ({ id, kind: "audio", readyState: "live", enabled: true, stops: 0,
     stop() { this.stops++; this.readyState = "ended"; },
   });
   install("navigator", {
     permissions: { query: async () => ({ state: "granted" }) },
-    mediaDevices: { getUserMedia: async () => {
+    mediaDevices: { selectAudioOutput: () => oldOutputPicker.promise, getUserMedia: async () => {
       const current = track("input");
       input.push(current);
       return { active: true, getTracks: () => [current], getAudioTracks: () => [current] };
@@ -674,8 +676,12 @@ test("repeated media sessions close peers, detach audio and stop local and remot
     addTrack(value) { this.tracks.push(value); }
   });
   install("Audio", class {
-    constructor() { players.push(this); }
+    constructor() { this.sinkId = ""; players.push(this); }
     async play() {}
+    async setSinkId(id) {
+      if (id === "unavailable") throw new Error("Device removed");
+      this.sinkId = id;
+    }
     pause() { this.paused = true; }
   });
   for (let i = 0; i < 8; i++) {
@@ -686,6 +692,21 @@ test("repeated media sessions close peers, detach audio and stop local and remot
     assert.equal(peer.added.length, 1);
     const remote = track("remote");
     peer.ontrack({ track: remote });
+    assert.equal(media.getAudioOutputId(), "");
+    if (i === 1) {
+      oldOutputPicker.resolve({ deviceId: "stale-output" });
+      await pendingOutput;
+      assert.equal(media.getAudioOutputId(), "");
+    }
+    await media.setAudioOutput("earpiece-id");
+    assert.equal(media.getAudioOutputId(), "earpiece-id");
+    await media.setAudioOutput("speaker-id");
+    await assert.rejects(media.setAudioOutput("unavailable"), /Device removed/);
+    assert.equal(media.getAudioOutputId(), "speaker-id");
+    await media.setAudioOutput("");
+    assert.equal(media.getAudioOutputId(), "");
+    if (i === 0) pendingOutput = media.setAudioOutput();
+    assert.equal(media.getPeerConnection(), peer);
     assert.equal(media.setMuted(true), true);
     assert.equal(input.at(-1).enabled, false);
     media.cleanup();
