@@ -102,8 +102,13 @@ export default function RightPart({
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const hasUserScrolledForLoad = useRef(false);
   const followLatest = useRef(true);
+  const lastScrollTop = useRef(0);
   const contactId = selectedContact?._id;
-  const latestMessageId = selectedContact?.messages.at(-1)?._id;
+  const latestMessage = selectedContact?.messages.at(-1);
+  const latestMessageId = latestMessage?._id;
+  const latestMessageSenderId = latestMessage?.sender_id;
+  const pendingMessages = Object.values(outbox).filter((item) => item.receiverId === contactId);
+  const latestPendingId = pendingMessages.at(-1)?.id;
   const dispatch = useAppDispatch();
   const router = useRouter();
 
@@ -125,6 +130,7 @@ export default function RightPart({
       toast.error(`No file should be more than ${formatBytes(attachmentSize)}`);
       return;
     }
+    followLatest.current = true;
 
     type UploadPayloadResponse = {
       success: boolean;
@@ -488,19 +494,30 @@ export default function RightPart({
     if (!area || !content || !mainLayout.rightpart || inviteTemplate) return;
 
     followLatest.current = true;
-    area.scrollTop = area.scrollHeight;
-    const observer = new ResizeObserver(() => {
-      if (followLatest.current) area.scrollTop = area.scrollHeight;
-    });
+    const pinToLatest = () => {
+      if (!followLatest.current) return;
+      area.scrollTop = area.scrollHeight;
+      lastScrollTop.current = area.scrollTop;
+    };
+    pinToLatest();
+    const frame = requestAnimationFrame(pinToLatest);
+    const observer = new ResizeObserver(pinToLatest);
     observer.observe(content);
     observer.observe(area);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [contactId, inviteTemplate, mainLayout.rightpart]);
 
   useLayoutEffect(() => {
     const area = MessageAreaRef.current;
-    if (area && followLatest.current) area.scrollTop = area.scrollHeight;
-  }, [latestMessageId]);
+    if (latestMessageSenderId && latestMessageSenderId === userId) followLatest.current = true;
+    if (area && followLatest.current) {
+      area.scrollTop = area.scrollHeight;
+      lastScrollTop.current = area.scrollTop;
+    }
+  }, [latestMessageId, latestMessageSenderId, latestPendingId, userId]);
 
   useEffect(() => {
     if (input.trim().length > 0) {
@@ -646,10 +663,17 @@ export default function RightPart({
             ref={MessageAreaRef}
             data-chat-scroll
             onScroll={({ currentTarget: area }) => {
-              followLatest.current = area.scrollHeight - area.clientHeight - area.scrollTop <= 100;
+              const { scrollTop, scrollHeight, clientHeight } = area;
+              if (scrollHeight - clientHeight - scrollTop <= 100) {
+                followLatest.current = true;
+              } else if (scrollTop < lastScrollTop.current) {
+                followLatest.current = false;
+              }
+              lastScrollTop.current = scrollTop;
             }}
-            className="flex min-h-0 flex-1 flex-col justify-end-safe overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [overflow-anchor:none] scrollbar-thin scrollbar-thumb-borderhl"
           >
+            <div aria-hidden className="mt-auto" />
             {nextLoading ? (
               <div className="self-center mt-4">
                 <LoaderCircle className="animate-spin text-[color-mix(in_srgb,var(--color-bgpri)_50%,var(--color-pri)_50%)]" />
@@ -670,15 +694,34 @@ export default function RightPart({
                 </div>
               )
             )}
-            <div ref={messageContentRef} className="shrink-0">{children}</div>
-          </article>
-          {Object.values(outbox).filter((item) => item.receiverId === selectedContact._id).map((item) => (
-            <div key={item.id} className="mx-3 flex items-center justify-between gap-2 text-sm text-txpri/75" role="status">
-              <span className="truncate">{item.content}</span>
-              {item.status === "sending" ? <span>Sending…</span> :
-                <button type="button" className="font-semibold text-pri" onClick={() => dispatch(sendText(item))}>Retry</button>}
+            <div ref={messageContentRef} className="shrink-0">
+              {children}
+              {pendingMessages.length > 0 && (
+                <div className="flex flex-col items-end gap-1 px-4 pb-4">
+                  {pendingMessages.map((item) => (
+                    <div key={item.id} className="max-w-[85%] rounded-xl bg-[color-mix(in_srgb,var(--color-bgpri)_50%,var(--color-pri)_50%)] px-3 py-2 text-sm sm:max-w-[70%]">
+                      <p className="whitespace-pre-wrap break-words">{item.content}</p>
+                      <div className="mt-1 flex items-center justify-end gap-2 text-xs" role="status">
+                        {item.status === "sending" ? (
+                          <span className="inline-flex items-center gap-1 text-txpri/75">
+                            <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden />
+                            Sending…
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-txpri/75">Send failed</span>
+                            <button type="button" className="font-semibold underline underline-offset-2" onClick={() => dispatch(sendText(item))}>
+                              Retry
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
+          </article>
           {/* input field */}
           {selectedFor ? (
             <div className="w-full py-5 px-3 flex items-center justify-between flex-nowrap bg-bgsec/90">
@@ -865,8 +908,8 @@ const TextArea = ({
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (input && textareaRef.current) {
-      textareaRef.current.focus();
+    if (textareaRef.current) {
+      textareaRef.current.focus({ preventScroll: true });
       const length = textareaRef.current.value.length;
       textareaRef.current.setSelectionRange(length, length);
     }
@@ -898,7 +941,6 @@ const TextArea = ({
           handleSendMessage();
         }
       }}
-      autoFocus
     />
   );
 };
