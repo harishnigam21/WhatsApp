@@ -1,5 +1,5 @@
 import User from "../models/User.js";
-import Message, { IMessage } from "../models/Message.js";
+import type { IMessage } from "../models/Message.js";
 import mongoose from "mongoose";
 import { Request, Response } from "express";
 import { AuthRequest } from "../types/AuthRequest.js";
@@ -10,8 +10,8 @@ import { eAxios } from "../utils/axios.js";
 import { app } from "../utils/firebase.js";
 import { getAuth } from "firebase-admin/auth";
 import redisConnect from "../config/redis_connect.js";
-import Conversation from "../models/Conversation.js";
 import Contacts from "../models/Contacts.js";
+import { findChatListRows } from "./activeContactQuery.js";
 interface RegistrationFiles {
   pic?: Express.Multer.File[];
   banner?: Express.Multer.File[];
@@ -222,40 +222,11 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
     lastSeen?: Date;
   };
 
-  type PopulatedUser = {
-    _id: mongoose.Types.ObjectId;
-    name: string;
-    pic: string | null;
-    fullPhone: string;
-    lastSeen?: Date;
-  };
-
-  type ConversationData = {
-    participants: (PopulatedUser | null)[];
-    lastMessage: Map<string, IMessage> | Record<string, IMessage> | null;
-    unreadCounts:
-      | Map<string, mongoose.Types.ObjectId[]>
-      | Record<string, mongoose.Types.ObjectId[]>;
-    updatedAt: Date;
-  };
-
-  // Supports both Map and plain objects.
-  const getMapValue = <T>(
-    value: Map<string, T> | Record<string, T> | null | undefined,
-    key: string,
-  ): T | undefined => {
-    if (!value) return undefined;
-
-    return value instanceof Map ? value.get(key) : value[key];
-  };
-
-  // Get the appropriate last message for the current user.
   const getLastMessage = (
-    lastMessages: ConversationData["lastMessage"],
+    message: IMessage | undefined,
     userId: mongoose.Types.ObjectId,
     updatedAt: Date,
   ) => {
-    const message = getMapValue(lastMessages, userId.toString());
 
     const emptyMessage = {
       _id: `start chatting - ${userId}`,
@@ -302,57 +273,11 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
     const userId = new mongoose.Types.ObjectId(userReq._id);
     const userIdString = userId.toString();
 
-    // Fetch conversations.
-    const conversations = (await Conversation.find({
-      participants: userId,
-    })
-      .select("participants lastMessage unreadCounts updatedAt")
-      .populate({
-        path: "participants",
-        match: { _id: { $ne: userId } },
-        select: "_id name pic fullPhone lastSeen",
-      })
-      .populate({
-        path: "lastMessage",
-        select:
-          "_id sender_id receiver_id content seen attachments inTrash deletedForEveryone deletedFor createdAt",
-      })
-      .sort({ updatedAt: -1 })
-      .lean()) as unknown as ConversationData[];
-
-    if (!conversations.length) {
-      return res.status(200).json([]);
-    }
-
-    // Extract unique external contacts.
-    const uniqueContacts = new Map<string, PopulatedUser>();
-
-    for (const conversation of conversations) {
-      const contact = conversation.participants[0];
-
-      if (contact && !uniqueContacts.has(contact.fullPhone)) {
-        uniqueContacts.set(contact.fullPhone, contact);
-      }
-    }
-
-    // Fetch saved contacts.
-    const savedContacts = await Contacts.find({
-      fullPhone: { $in: [...uniqueContacts.keys()] },
-      // Add your actual owner field here if Contacts are user-specific.
-      // userId,
-    })
-      .select("name pic fullPhone")
-      .lean();
-
-    const savedContactsMap = new Map(
-      savedContacts.map((contact) => [contact.fullPhone, contact]),
-    );
-
-    // Build final contact list.
+    const rows = await findChatListRows(userId);
     const result = new Map<string, object>();
 
-    for (const conversation of conversations) {
-      const populatedContact = conversation.participants[0];
+    for (const row of rows) {
+      const populatedContact = row.contact;
 
       // Handle self-conversations.
       const isSelfConversation = !populatedContact;
@@ -367,7 +292,7 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
           pic: userReq.pic,
         };
       } else {
-        const savedContact = savedContactsMap.get(populatedContact.fullPhone);
+        const savedContact = row.savedContact;
         contact = {
           _id: populatedContact._id.toString(),
           fullPhone: populatedContact.fullPhone,
@@ -381,31 +306,11 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
       // Prevent duplicate contacts.
       if (result.has(contact._id)) continue;
 
-      // Saved contact name applies only to external contacts.
-      if (!isSelfConversation) {
-        const savedContact = savedContactsMap.get(contact.fullPhone);
-
-        if (savedContact) {
-          contact.name = savedContact.name || contact.fullPhone;
-          contact.pic = populatedContact!.pic || null;
-        }
-      }
-
-      // Get unread message count.
-      const unreadCounts = getMapValue(conversation.unreadCounts, userIdString);
-
-      const unread = unreadCounts?.length ?? 0;
-
-      // Get last message.
-      const lastMessage = getLastMessage(
-        conversation.lastMessage,
-        userId,
-        conversation.updatedAt,
-      );
+      const lastMessage = getLastMessage(row.lastMessage, userId, row.updatedAt);
 
       result.set(contact._id, {
         ...contact,
-        unread,
+        unread: row.unread,
         lastMessage,
       });
     }
