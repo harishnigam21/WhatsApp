@@ -10,11 +10,8 @@ import {
   RecaptchaVerifier,
   signInWithPhoneNumber,
 } from "firebase/auth";
-import {
-  auth,
-  firebaseErrorMessages,
-  validatePhoneNumber,
-} from "@/utils/firebase";
+import { auth, firebaseErrorMessages } from "@/utils/firebase";
+import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 import { setLoginStatus, setUser, User } from "@/redux/slices/UserSlice";
 import { useAppDispatch } from "@/redux/Store";
 import { useRouter } from "next/navigation";

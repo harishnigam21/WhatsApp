@@ -1,4 +1,3 @@
-import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 const firebaseConfig = {
@@ -42,11 +41,3 @@ export const firebaseErrorMessages: Record<string, string> = {
   "auth/network-request-failed":
     "Network error. Please check your internet connection.",
 };
-
-export function validatePhoneNumber(phone: string) {
-  const phoneNumber = parsePhoneNumberFromString(phone);
-  if (!phoneNumber || !phoneNumber.isValid()) {
-    return false;
-  }
-  return true;
-}

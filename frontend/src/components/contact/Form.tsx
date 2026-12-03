@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { formatBytes } from "@/utils/formatBytes";
 import { createVCF } from "@/utils/createVCF";
-import { validatePhoneNumber } from "@/utils/firebase";
+import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 import ContactSyncDialog from "./ContactSyncDialog";
 type ImportedContact = {
   name: string[];

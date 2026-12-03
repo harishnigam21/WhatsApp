@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { memo, useCallback, useState } from "react";
 import ActiveContactListMenu from "./ActiveContactListMenu";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { validatePhoneNumber } from "@/utils/firebase";
+import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 
 function ActiveContactList({
   item,
