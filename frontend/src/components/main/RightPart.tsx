@@ -101,9 +101,11 @@ export default function RightPart({
   const messageContentRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const hasUserScrolledForLoad = useRef(false);
+  const lastAutoFillPage = useRef<{ contactId: string; cursor: string } | null>(null);
   const followLatest = useRef(true);
   const lastScrollTop = useRef(0);
   const contactId = selectedContact?._id;
+  const olderCursor = selectedContact?.next;
   const latestMessage = selectedContact?.messages.at(-1);
   const latestMessageId = latestMessage?._id;
   const latestMessageSenderId = latestMessage?.sender_id;
@@ -444,7 +446,33 @@ export default function RightPart({
 
   useEffect(() => {
     hasUserScrolledForLoad.current = false;
-  }, []);
+    lastAutoFillPage.current = null;
+  }, [contactId]);
+
+  useEffect(() => {
+    const area = MessageAreaRef.current;
+    const content = messageContentRef.current;
+    if (!area || !content || !mainLayout.rightpart || inviteTemplate ||
+      !contactId || !olderCursor || nextLoading) return;
+
+    const fillIfNeeded = () => {
+      const previous = lastAutoFillPage.current;
+      if (previous?.contactId === contactId && previous.cursor === olderCursor) return;
+      if (!area.clientHeight || content.offsetHeight > area.clientHeight) return;
+
+      lastAutoFillPage.current = { contactId, cursor: olderCursor };
+      void handleNextMessages();
+    };
+
+    const frame = requestAnimationFrame(fillIfNeeded);
+    const observer = new ResizeObserver(fillIfNeeded);
+    observer.observe(area);
+    observer.observe(content);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [contactId, olderCursor, mainLayout.rightpart, inviteTemplate, nextLoading, handleNextMessages]);
 
   useEffect(() => {
     const target = loadMoreRef.current;
