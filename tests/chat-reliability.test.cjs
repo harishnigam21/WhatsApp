@@ -22,6 +22,37 @@ test("a sent message synced to another browser creates a chat without adding unr
   assert.deepEqual(state.selectedContact.messages, [data]);
 });
 
+test("contact library queries keep stars and deleted messages scoped to the signed-in user", async (t) => {
+  const owner = new mongoose.Types.ObjectId();
+  const contact = new mongoose.Types.ObjectId();
+  let filter;
+  const originalLoad = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("controllers\\Chat.ts") || parent?.filename.endsWith("controllers/Chat.ts")) {
+      if (name === "../models/Message") return { aggregate: async ([stage]) => { filter = stage.$match; return []; } };
+      if (name === "../config/redis_connect") return { get: async () => JSON.stringify({ _id: contact }) };
+    }
+    return originalLoad.call(this, name, parent, ...args);
+  });
+  const { getChat } = require("../backend/controllers/Chat.ts");
+  const response = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  const request = { params: { id: String(contact) }, query: { view: "starred" }, user: { _id: owner } };
+  await getChat(request, response);
+  assert.equal(response.code, 200);
+  assert.deepEqual(response.body, { messages: [], next: null });
+  assert.deepEqual(filter.starred, owner);
+  assert.deepEqual(filter.deletedFor, { $ne: owner });
+  assert.deepEqual(filter.inTrash, { $nin: [owner] });
+  assert.deepEqual(filter.$or, [
+    { sender_id: owner, receiver_id: contact },
+    { sender_id: contact, receiver_id: owner },
+  ]);
+  request.query = { view: "search", q: "a.*" };
+  await getChat(request, response);
+  assert.ok(filter.content.test("a.*"));
+  assert.ok(!filter.content.test("abc"));
+});
+
 test("chat pagination validates limits and encodes both parts of its ordering key", () => {
   const date = new Date("2026-12-03T12:00:00.000Z");
   const id = new mongoose.Types.ObjectId();

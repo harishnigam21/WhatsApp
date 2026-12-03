@@ -19,7 +19,7 @@ interface ChatListRow {
 
 export function findChatListRows(userId: Types.ObjectId) {
   return Conversation.aggregate<ChatListRow>([
-    { $match: { participants: userId } },
+    { $match: { participants: userId, hiddenFor: { $ne: userId } } },
     { $sort: { updatedAt: -1 } },
     {
       $project: {

@@ -41,6 +41,15 @@ export interface ActiveContact {
   unread: number;
   fullPhone: string;
 }
+export interface ChatPreference {
+  contactId: string;
+  muted: boolean;
+  favorite: boolean;
+  restricted: boolean;
+  blocked: boolean;
+  theme: "default" | "slate" | "plum";
+  list: string;
+}
 export interface selectedContactType {
   _id: string;
   name: string;
@@ -65,6 +74,7 @@ interface initialStateType {
   selectedFileIndex: string | null;
   rightPartActive: boolean;
   sync: { version: number; contactId?: string };
+  preferences: Record<string, ChatPreference> | null;
 }
 const initialState: initialStateType = {
   selectedContact: null,
@@ -77,11 +87,19 @@ const initialState: initialStateType = {
   selectedFileIndex: null,
   rightPartActive: false,
   sync: { version: 0 },
+  preferences: null,
 };
 const ChatSlice = createSlice({
   name: "chat",
   initialState,
   reducers: {
+    setChatPreferences: (state, action: PayloadAction<ChatPreference[]>) => {
+      state.preferences = Object.fromEntries(action.payload.map((item) => [item.contactId, item]));
+    },
+    updateChatPreference: (state, action: PayloadAction<ChatPreference>) => {
+      state.preferences ??= {};
+      state.preferences[action.payload.contactId] = action.payload;
+    },
     requestChatSync: (state, action: PayloadAction<string | undefined>) => {
       state.sync = { version: state.sync.version + 1, contactId: action.payload };
     },
@@ -490,6 +508,8 @@ const ChatSlice = createSlice({
   },
 });
 export const {
+  setChatPreferences,
+  updateChatPreference,
   requestChatSync,
   setSelectedContact,
   setSelectedContactLoading,

@@ -1,306 +1,271 @@
 import { useUnFocus } from "@/hooks/useUnFocus";
-import { useAppSelector } from "@/redux/Store";
-import {
-  Ban,
-  Bell,
-  BookCopy,
-  CircleMinus,
-  ClockFading,
-  Download,
-  Heart,
-  LockKeyhole,
-  LucideIcon,
-  Palette,
-  Pen,
-  Shield,
-  Star,
-  ThumbsDown,
-  Trash,
-  X,
-} from "lucide-react";
+import useApi from "@/hooks/useApi";
+import { useAppDispatch, useAppSelector } from "@/redux/Store";
+import { updateChatPreference, type ChatPreference, type MessageType, type selectedContactType } from "@/redux/slices/ChatSlice";
+import { ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
 import { MdPermMedia } from "react-icons/md";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
+import ContactMessageLibrary, { type LibraryView } from "./ContactMessageLibrary";
 
-export default function ContactInfo({
-  setContactInfo,
-  optionItem,
-}: {
-  setContactInfo: React.Dispatch<React.SetStateAction<boolean>>;
-  optionItem: { icon: LucideIcon; name: string }[];
-}) {
-  const [viewPic, setViewPic] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [imageloading, setImageLoading] = useState<boolean>(true);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const picRef = useRef<HTMLImageElement>(null);
-  const userInfo = useAppSelector((store) => store.chat.selectedContact);
-  useUnFocus("forContactInfo", setViewPic, picRef);
-  useUnFocus("forContactInfo", setContactInfo, containerRef);
-  useEffect(() => {
-    setTimeout(() => {
-      setLoading(false);
-    }, 1000);
-  }, []);
-  if (!userInfo) return;
-  if (loading)
-    return (
-      <article
-        ref={containerRef}
-        className="relative w-full h-full overflow-hidden"
-      >
-        <ContactInfoSkeleton />
-      </article>
-    );
+type Page = { messages: MessageType[]; next: string | null };
+type View = "summary" | "edit" | "theme" | "list" | "delete" | "block" | "report" | LibraryView;
+type PreferenceChanges = Partial<Omit<ChatPreference, "contactId">>;
+
+const fieldStyle = "mt-2 w-full rounded-xl border border-borderhl/40 bg-bgpri px-3 py-2.5 text-txpri outline-none focus:border-pri/70";
+const primaryButton = "rounded-xl bg-pri px-4 py-2.5 text-sm font-semibold text-bgpri transition-colors hover:bg-pri/85";
+
+function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <article
-      ref={containerRef}
-      className="relative w-full h-full overflow-y-scroll scrollbar-thin scrollbar-thumb-borderhl/40"
-    >
-      {/* view pic */}
-      {viewPic && userInfo.pic && (
-        <div className="fixed top-0 left-0 w-full h-full bg-bgpri/90 backdrop-blur-sm flex items-center justify-center inset-0 z-40 p-2">
-          <div className="relative aspect-square w-80 max-w-100">
-            <div className="absolute top-0 left-0 size-full bg-borderhl/40 animate-pulse rounded-md"></div>
-            <Image
-              ref={picRef}
-              src={userInfo.pic}
-              loading="eager"
-              fill
-              alt="pic view"
-              className={`object-cover aspect-square ${imageloading && "hidden"} rounded-sm`}
-              onLoad={() => setImageLoading(false)}
-            />
-          </div>
-          <X
-            size={30}
-            className="fixed top-2 right-2 cursor-pointer"
-            onClick={() => setViewPic(false)}
-          />
-        </div>
-      )}
-      {/* close,title and edit */}
-      <div className="flex flex-nowrap items-center justify-between gap-1 sticky top-0 z-20 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)] px-4 pt-4 pb-4">
-        <div className="flex items-center flex-nowrap gap-4">
-          <div
-            className="cursor-pointer hover:bg-borderhl/40 active:bg-borderhl/40 rounded-full transition-all p-2"
-            onClick={() => {
-              setContactInfo(false);
-            }}
-          >
-            <X size={23} strokeWidth={2} />
-          </div>
-          <p className="font-medium">Contact Info</p>
-        </div>
-        <div className="cursor-pointer hover:bg-borderhl/40 active:bg-borderhl/40 rounded-full transition-all p-2">
-          <Pen size={18} />
-        </div>
-      </div>
-      <div className="flex flex-col gap-1 animate-[fromTop_0.3s_ease-in-out] p-4">
-        {/* picture, name, number */}
-        <div className="flex flex-col items-center-safe p-4 pt-3 gap-2">
-          <div className="size-30 rounded-full overflow-hidden relative">
-            {userInfo.pic ? (
-              <Image
-                onClick={() => setViewPic(true)}
-                title="view pic"
-                src={userInfo.pic}
-                loading="lazy"
-                className="cursor-pointer"
-                fill
-                alt="user pic"
-              />
-            ) : (
-              <div className="size-full flex justify-center items-center text-4xl font-semibold bg-pri/40">
-                {userInfo?.name[0]}
-              </div>
-            )}
-          </div>
-          <h4 className="text-xl md:text-2xl font-medium">{userInfo.name}</h4>
-          <p className="text-txpri/50 font-medium">
-            {userInfo.phoneCode} {userInfo.phone}
-          </p>
-        </div>
-        {/* voice,video,search button */}
-        <div className="flex flex-nowrap gap-3 justify-center">
-          <div className="flex flex-col items-center gap-1">
-            <ConversationAudioCallButton receiverId={userInfo._id} />
-            <small>Voice</small>
-          </div>
-          {optionItem.map((item, i) => (
-            <div
-              key={`contactInfo/icon/${i}`}
-              className="flex flex-col justify-center items-center gap-1"
-            >
-              <div className="hover:bg-borderhl/75 active:bg-borderhl/75 bg-borderhl/40 rounded-3xl py-3 px-5 cursor-pointer transition-all">
-                <item.icon className="" size={20} />
-              </div>
-              <small>{item.name.split(" ")[0]}</small>
-            </div>
-          ))}
-        </div>
-        <hr className="border w-full mt-6 border-borderhl/40" />
-        <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-          <div className="flex flex-nowrap items-center gap-5">
-            <MdPermMedia className="size-5 text-txpri/50 font-medium" />
-            <p>Media, links and docs</p>
-          </div>
-          <div>0</div>
-        </div>
-        <hr className="border w-full border-borderhl/40" />
-        <div className="flex flex-col">
-          <div className="flex flex-wrap gap-1 items-center justify-between p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Star className="size-5 text-txpri/50 font-medium" />
-              <p>Starred messages</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Bell className="size-5 text-txpri/50 font-medium" />
-              <p>Mute notifications</p>
-            </div>
-            <div className="w-10 h-5 flex items-center border rounded-full border-borderhl px-0.5 group">
-              <div className="size-3.5 group-hover:w-4 group-hover:h-3 rounded-full bg-borderhl transition-all"></div>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between p-4 py-2 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <ClockFading className="size-5 text-txpri/50 font-medium" />
-              <div className="flex flex-col">
-                <p>Disappearing messages</p>
-                <p className="text-txpri/50">Off</p>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between p-4 py-2 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Shield className="size-5 text-txpri/50 font-medium" />
-              <div className="flex flex-col">
-                <p>Restrict Chat</p>
-                <p className="text-txpri/50">Off</p>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Palette className="size-5 text-txpri/50 font-medium" />
-              <p>Chat theme</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between p-4 py-2 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <LockKeyhole className="size-5 text-txpri/50 font-medium" />
-              <div className="flex flex-col">
-                <p>Encryption</p>
-                <p className="text-txpri/50">
-                  Messages are end-to-end encrypted. Click to verify
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-        <hr className="border w-full border-borderhl/40 mt-3 mb-1" />
-        <div className="flex flex-col">
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Heart className="size-5 text-txpri/50 font-medium" />
-              <p>Add to favorites</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <BookCopy className="size-5 text-txpri/50 font-medium" />
-              <p>Add to list</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-borderhl/20 active:bg-borderhl/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Download className="size-5 text-txpri/50 font-medium" />
-              <p>Export chat</p>
-            </div>
-          </div>
-        </div>
-        <hr className="border w-full border-borderhl/40 mt-1 mb-1" />
-        <div className="flex flex-col text-[#f1949e]/80">
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-[#f1949e]/20 active:bg-[#f1949e]/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <CircleMinus className="size-5 font-medium " />
-              <p>Add to favorites</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-[#f1949e]/20 active:bg-[#f1949e]/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Ban className="size-5 font-medium" />
-              <p>Block {userInfo.name}</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-[#f1949e]/20 active:bg-[#f1949e]/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <ThumbsDown className="size-5 font-medium" />
-              <p>Report {userInfo.name}</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 items-center justify-between my-0.5 p-4 rounded-xl hover:bg-[#f1949e]/20 active:bg-[#f1949e]/20 transition-all cursor-pointer">
-            <div className="flex flex-nowrap items-center gap-5">
-              <Trash className="size-5 font-medium" />
-              <p>Delete chat</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </article>
+    <section>
+      <h3 className="mb-2 px-1 text-xs font-semibold tracking-wide text-txsec">{title}</h3>
+      <div className="divide-y divide-borderhl/30 overflow-hidden rounded-2xl border border-borderhl/40 bg-bgsec">{children}</div>
+    </section>
   );
 }
-function ContactInfoSkeleton() {
+
+function Row({ icon, children, detail, onClick, danger, disabled, checked }: {
+  icon: ReactNode;
+  children: ReactNode;
+  detail?: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  checked?: boolean;
+}) {
+  return (
+    <button type="button" disabled={disabled} role={checked === undefined ? undefined : "switch"} aria-checked={checked} onClick={onClick} className={`group flex min-h-14 w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pri ${danger ? "text-red-200 hover:bg-red-400/10" : "text-txpri hover:bg-borderhl/20"}`}>
+      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${danger ? "bg-red-400/12 text-red-300" : "bg-pri/10 text-pri"}`}>{icon}</span>
+      <span className="min-w-0 flex-1 whitespace-normal font-medium">{children}</span>
+      {detail && <span className="max-w-26 truncate text-right text-xs text-txsec">{detail}</span>}
+      {checked === undefined ? <ChevronRight aria-hidden size={16} className="shrink-0 text-txsec" /> : (
+        <span aria-hidden className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? "bg-pri" : "bg-borderhl"}`}>
+          <span className={`absolute top-0.5 left-0.5 size-4 rounded-full transition-transform ${checked ? "translate-x-4 bg-bgpri" : "bg-white"}`} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function ContactInfoContent({ contact, close, initialView }: {
+  contact: selectedContactType;
+  close: () => void;
+  initialView?: "search";
+}) {
+  const [view, setView] = useState<View>(initialView ?? "summary");
+  const [viewPic, setViewPic] = useState(false);
+  const [input, setInput] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const preference = useAppSelector((state) => state.chat.preferences?.[contact._id]);
+  const isSelf = useAppSelector((state) => state.user.userInfo?._id === contact._id);
+  const dispatch = useAppDispatch();
+  const router = useRouter();
+  const prefs = useApi<ChatPreference>();
+  const actions = useApi();
+  const messages = useApi<Page>();
+  const [exporting, setExporting] = useState(false);
+  const api = `api/chat/${contact._id}`;
+  const changeView = (next: View) => {
+    setFeedback("");
+    setView(next);
+  };
+
+  const savePreference = async (changes: PreferenceChanges) => {
+    setFeedback("");
+    const result = await prefs.sendRequest(`${api}/preferences`, "PATCH", changes);
+    if (!result.success || !result.data) {
+      setFeedback("Couldn’t save the chat setting. Try again.");
+      return false;
+    }
+    dispatch(updateChatPreference(result.data));
+    return true;
+  };
+
+  const saveName = async () => {
+    if (!input.trim()) return;
+    const result = await actions.sendRequest("api/contacts/new", "POST", {
+      name: input.trim(), phone: contact.phone, phoneCode: contact.phoneCode,
+    });
+    if (!result.success) return setFeedback("Couldn’t save the contact name.");
+    router.refresh();
+    changeView("summary");
+  };
+
+  const exportChat = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setFeedback("");
+    try {
+      const lines: string[][] = [];
+      let cursor: string | null = null;
+      do {
+        const target = cursor ? `${api}?limit=50&cursor=${encodeURIComponent(cursor)}` : `${api}?limit=50`;
+        const result = await messages.sendRequest(target);
+        const page = result.data;
+        if (!result.success || !page || !Array.isArray(page.messages) || (cursor && cursor === page.next)) throw new Error();
+        lines.push(page.messages.filter((message) => !message.deletedFor && !message.deletedForEveryone).map((message) => {
+          const sender = message.sender_id === contact._id ? contact.name : "You";
+          const attachments = message.attachments?.map(({ name }) => `[Attachment: ${name || "file"}]`).join(" ");
+          return `[${new Date(message.createdAt).toLocaleString()}] ${sender}: ${[message.content, attachments].filter(Boolean).join(" ")}`;
+        }));
+        cursor = page.next;
+      } while (cursor);
+      const url = URL.createObjectURL(new Blob([lines.reverse().flat().join("\n")], { type: "text/plain;charset=utf-8" }));
+      const download = document.createElement("a");
+      download.href = url;
+      download.download = "chat-history.txt";
+      download.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setFeedback("Couldn’t export the chat. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const deleteChat = async () => {
+    const result = await actions.sendRequest(api, "DELETE");
+    if (!result.success) return setFeedback("Couldn’t delete the chat. Try again.");
+    close();
+    router.replace("/");
+  };
+
+  const submitReport = async () => {
+    const result = await actions.sendRequest(`${api}/report`, "POST", { reason: input.trim() });
+    if (!result.success) return setFeedback("Couldn’t submit the report. Try again.");
+    changeView("summary");
+    setFeedback("Report submitted.");
+  };
+
+  const title: Record<View, string> = {
+    summary: "Contact info", edit: "Edit contact", theme: "Chat theme", list: "Chat list",
+    delete: "Delete chat", media: "Media, links and docs", links: "Media, links and docs",
+    block: preference?.blocked ? "Unblock contact" : "Block contact", report: "Report contact",
+    docs: "Media, links and docs", starred: "Starred messages", search: "Search messages",
+  };
+
   return (
     <>
-      {/* close,title and edit */}
-      <div className="flex flex-nowrap items-center justify-between gap-1 sticky top-0 z-20 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)] px-4 pt-4 pb-4">
-        <div className="flex items-center flex-nowrap gap-4">
-          <div className="cursor-pointer bg-borderhl/40 rounded-full transition-all p-2 size-8 animate-pulse"></div>
-          <p className="font-medium w-25 h-7 bg-borderhl/40 animate-pulse rounded-md"></p>
-        </div>
-        <div className="cursor-pointer bg-borderhl/40 rounded-full transition-all p-2 size-8 animate-pulse"></div>
-      </div>
-      <div className="flex flex-col gap-1">
-        {/* picture, name, number */}
-        <div className="flex flex-col items-center-safe p-4 pt-3 gap-2">
-          <div className="size-30 rounded-full overflow-hidden relative">
-            <div className="size-full flex justify-center items-center text-4xl font-semibold bg-borderhl/40 animate-pulse"></div>
-          </div>
-          <h4 className="text-xl md:text-2xl font-medium w-40 h-8 bg-borderhl/40 animate-pulse"></h4>
-          <p className="bg-borderhl/40 animate-pulse w-30 h-5 font-medium rounded-md"></p>
-        </div>
-        {/* voice,video,search button */}
-        <div className="flex flex-nowrap gap-3 justify-center">
-          {Array.from({ length: 3 }).map((item, i) => (
-            <div
-              key={`contactInfo/skeleton/icon/${i}`}
-              className="flex flex-col justify-center items-center gap-1"
-            >
-              <div className="bg-borderhl/40 rounded-3xl size-15 animate-pulse"></div>
-              <small className="w-15 h-3 rounded-md bg-borderhl/40 animate-pulse"></small>
+      <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-borderhl/40 bg-bgtri/95 px-4 py-3 text-txpri backdrop-blur">
+        <button type="button" aria-label={view === "summary" ? "Close contact info" : "Back to contact info"} onClick={() => view === "summary" ? close() : changeView("summary")} className="rounded-full p-2 hover:bg-borderhl/40">
+          {view === "summary" ? <X size={21} /> : <ArrowLeft size={21} />}
+        </button>
+        <h2 className="flex-1 font-medium">{title[view]}</h2>
+        {view === "summary" && contact.phone && (
+          <button type="button" aria-label="Edit contact name" className="rounded-full p-2 hover:bg-borderhl/40" onClick={() => { setInput(contact.name); changeView("edit"); }}><Pen size={18} /></button>
+        )}
+      </header>
+      {feedback && <p role={feedback === "Report submitted." ? "status" : "alert"} className={`mx-4 mt-3 rounded-xl border px-3 py-2 text-sm ${feedback === "Report submitted." ? "border-pri/20 bg-pri/10 text-pri" : "border-red-400/20 bg-red-400/10 text-red-200"}`}>{feedback}</p>}
+      {view === "summary" && (
+        <div className="space-y-4 p-4">
+          <div className="flex flex-col items-center gap-2 rounded-3xl border border-borderhl/40 bg-linear-to-b from-bgsec to-bgtri px-4 py-5">
+            {contact.pic ? (
+              <button type="button" onClick={() => setViewPic(true)} aria-label="View profile photo" className="relative size-24 overflow-hidden rounded-full ring-2 ring-pri/30 ring-offset-4 ring-offset-bgsec">
+                <Image src={contact.pic} fill sizes="96px" alt="" className="object-cover" />
+              </button>
+            ) : <span className="grid size-24 place-items-center rounded-full border border-pri/25 bg-pri/15 text-3xl font-semibold text-txpri">{contact.name?.[0]}</span>}
+            <h3 className="mt-2 max-w-full break-words text-center text-xl font-semibold text-txpri sm:text-2xl">{contact.name}</h3>
+            <p className="text-sm tabular-nums text-txsec">{contact.phoneCode} {contact.phone}</p>
+            {contact.bio && <p className="max-w-full break-words text-center text-sm text-txsec">{contact.bio}</p>}
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {!preference?.blocked && <div className="rounded-full border border-borderhl/50 bg-bgsec text-pri"><ConversationAudioCallButton receiverId={contact._id} /></div>}
+              <button type="button" onClick={() => changeView("search")} className="flex min-h-11 items-center gap-2 rounded-full border border-borderhl/50 bg-bgsec px-4 text-sm font-medium text-txpri transition-colors hover:bg-borderhl/35"><Search size={17} /> Search</button>
             </div>
+          </div>
+          <SettingsGroup title="Shared content">
+            <Row icon={<MdPermMedia size={19} />} onClick={() => changeView("media")}>Media, links and docs</Row>
+            <Row icon={<Star size={19} />} onClick={() => changeView("starred")}>Starred messages</Row>
+          </SettingsGroup>
+          <SettingsGroup title="Chat settings">
+            <Row icon={<Bell size={19} />} checked={preference?.muted ?? false} disabled={prefs.loading} onClick={() => void savePreference({ muted: !preference?.muted })}>Mute notifications</Row>
+            <Row icon={<Shield size={19} />} detail={preference?.restricted ? "In Restricted" : "Off"} disabled={prefs.loading} onClick={() => void savePreference({ restricted: !preference?.restricted })}>{preference?.restricted ? "Unrestrict chat" : "Restrict chat"}</Row>
+            <Row icon={<Palette size={19} />} onClick={() => changeView("theme")}>Chat theme</Row>
+            <Row icon={<Heart size={19} />} disabled={prefs.loading} onClick={() => void savePreference({ favorite: !preference?.favorite })}>{preference?.favorite ? "Remove from favorites" : "Add to favorites"}</Row>
+            <Row icon={<BookCopy size={19} />} detail={preference?.list || undefined} onClick={() => { setInput(preference?.list ?? ""); changeView("list"); }}>Chat list</Row>
+          </SettingsGroup>
+          <SettingsGroup title="Chat management">
+            <Row icon={<Download size={19} />} disabled={exporting} onClick={() => void exportChat()}>{exporting ? "Exporting chat…" : "Export chat"}</Row>
+            {!isSelf && (
+              <>
+                <Row icon={<Ban size={19} />} danger onClick={() => changeView("block")}>{preference?.blocked ? "Unblock contact" : "Block contact"}</Row>
+                <Row icon={<Flag size={19} />} danger onClick={() => { setInput(""); changeView("report"); }}>Report contact</Row>
+              </>
+            )}
+            <Row icon={<Trash size={19} />} danger onClick={() => changeView("delete")}>Delete chat</Row>
+          </SettingsGroup>
+        </div>
+      )}
+      {(view === "media" || view === "links" || view === "docs" || view === "starred" || view === "search") && (
+        <ContactMessageLibrary contactId={contact._id} view={view} setView={changeView} />
+      )}
+      {(view === "edit" || view === "list") && (
+        <form className="space-y-3 p-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (view === "edit") void saveName();
+          else void savePreference({ list: input }).then((saved) => { if (saved) changeView("summary"); });
+        }}>
+          <label className="block text-sm">{view === "edit" ? "Contact name" : "List name"}
+            <input value={input} required={view === "edit"} maxLength={view === "edit" ? 80 : 32} onChange={(event) => setInput(event.target.value)} className={fieldStyle} />
+          </label>
+          {view === "list" && <p className="text-xs text-txpri/70">Clear the name to remove this chat from the list.</p>}
+          <button type="submit" disabled={prefs.loading || actions.loading} className={primaryButton}>Save</button>
+        </form>
+      )}
+      {view === "theme" && (
+        <div className="space-y-2 p-4">
+          {([ ["default", "bg-bgpri"], ["slate", "bg-[#26374b]"], ["plum", "bg-[#382638]"] ] as const).map(([theme, swatch]) => (
+            <button key={theme} type="button" aria-pressed={(preference?.theme ?? "default") === theme} disabled={prefs.loading} onClick={() => void savePreference({ theme })} className="flex w-full items-center gap-3 rounded-2xl border border-borderhl/40 bg-bgsec p-3 text-left text-sm capitalize hover:bg-borderhl/25 aria-pressed:border-pri/50">
+              <span aria-hidden className={`size-9 rounded-xl border border-borderhl/50 ${swatch}`} />
+              <span className="flex-1">{theme}</span>
+              {(preference?.theme ?? "default") === theme && <Check size={18} aria-hidden className="text-pri" />}
+            </button>
           ))}
         </div>
-        <hr className="border w-full mt-6 border-borderhl/40" />
-        {Array.from({ length: 8 }).map((item, i) => (
-          <div
-            key={`contactInfo/skeleton/list/${i}`}
-            className="flex flex-nowrap gap-3 items-center justify-between p-4 w-full rounded-xl transition-all cursor-pointer overflow-x-hidden"
-          >
-            <div className="flex items-center gap-3 grow">
-              <div className="cursor-pointer bg-borderhl/40 rounded-xl transition-all p-2 size-8 animate-pulse"></div>
-              <p className="w-30 h-10 grow bg-borderhl/40 animate-pulse"></p>
-            </div>
-            {i == 0 && (
-              <div className="cursor-pointer bg-borderhl/40 rounded-full transition-all p-2 size-5 animate-pulse"></div>
-            )}
-          </div>
-        ))}
-      </div>
+      )}
+      {view === "delete" && (
+        <div className="space-y-3 p-4">
+          <p className="text-sm">Remove this chat and its message history from your account? The other person will keep their copy.</p>
+          <button type="button" onClick={() => void deleteChat()} disabled={actions.loading} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">Delete chat for me</button>
+        </div>
+      )}
+      {view === "block" && (
+        <div className="space-y-3 p-4">
+          <p className="text-sm">{preference?.blocked ? "Allow new messages and calls with this contact again?" : "Stop new messages and calls between you and this contact?"}</p>
+          <button type="button" disabled={prefs.loading} onClick={() => void savePreference({ blocked: !preference?.blocked }).then((saved) => { if (saved) changeView("summary"); })} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">{preference?.blocked ? "Unblock contact" : "Block contact"}</button>
+        </div>
+      )}
+      {view === "report" && (
+        <form className="space-y-3 p-4" onSubmit={(event) => { event.preventDefault(); if (input.trim()) void submitReport(); }}>
+          <label className="block text-sm">Reason for reporting
+            <textarea required maxLength={500} value={input} onChange={(event) => setInput(event.target.value)} className={`min-h-24 ${fieldStyle}`} />
+          </label>
+          <p className="text-xs text-txpri/70">The report includes your reason and the account you selected.</p>
+          <button type="submit" disabled={!input.trim() || actions.loading} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">Submit report</button>
+        </form>
+      )}
+      {viewPic && contact.pic && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-bgpri/90 p-4" onClick={() => setViewPic(false)}>
+          <button type="button" aria-label="Close profile photo" className="absolute right-4 top-4 rounded-full p-2"><X size={25} /></button>
+          <div className="relative aspect-square w-full max-w-sm"><Image src={contact.pic} fill sizes="384px" alt={contact.name} className="object-contain" /></div>
+        </div>
+      )}
     </>
+  );
+}
+
+export default function ContactInfo({ setContactInfo, initialView }: {
+  setContactInfo: React.Dispatch<React.SetStateAction<boolean>>;
+  initialView?: "search";
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const contact = useAppSelector((state) => state.chat.selectedContact);
+  useUnFocus(["forContactInfo", "openChatSearch"], setContactInfo, ref);
+  if (!contact) return null;
+  return (
+    <div ref={ref} className="h-full overflow-y-auto border-l border-borderhl/40 bg-bgtri text-txpri shadow-2xl scrollbar-thin scrollbar-thumb-borderhl/50">
+      <ContactInfoContent key={contact._id} contact={contact} initialView={initialView} close={() => setContactInfo(false)} />
+    </div>
   );
 }

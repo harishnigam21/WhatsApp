@@ -9,6 +9,7 @@ import {
   bulkAddContact,
   clearUnread,
   requestChatSync,
+  updateChatPreference,
   starMsg,
   unstarMsg,
   updateChatUnread,
@@ -164,6 +165,9 @@ export const socketMiddleware: Middleware =
         });
         socket.on("messageStarUpdated", ({ id, starred }: { id: string; starred: boolean }) => {
           store.dispatch(starred ? starMsg({ id }) : unstarMsg({ id }));
+        });
+        socket.on("chatPreferenceUpdated", (preference: Parameters<typeof updateChatPreference>[0]) => {
+          store.dispatch(updateChatPreference(preference));
         });
         socket.on("chatChanged", ({ contactId }: { contactId?: string }) => {
           store.dispatch(requestChatSync(contactId));

@@ -10,6 +10,7 @@ import User, { IUser } from "../../models/User";
 import Conversation from "../../models/Conversation";
 import { messageSenderProfile } from "../services/messageSenderProfile";
 import { syncSentMessage } from "../services/syncSentMessage";
+import { isChatBlocked } from "../services/chatBlocking";
 
 // Replace this with your actual database message service.
 
@@ -77,9 +78,10 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
         if (!payload?.name || typeof payload.name !== "string") {
           return ackError(ack, "Invalid filename");
         }
-        if (!payload.receiver) {
+        if (typeof payload.receiver !== "string" || !/^[a-f0-9]{24}$/i.test(payload.receiver)) {
           return ackError(ack, "Invalid Receiver");
         }
+        if (await isChatBlocked(authenticatedUserId, payload.receiver)) return ackError(ack, "Attachment could not be sent");
         const maxSize = Number(process.env?.ATTACHMENT_SIZE) || 10485760;
         if (!payload.size || payload.size > maxSize) {
           return ackError(ack, `Max Size allowed ${formatBytes(maxSize)}`);
@@ -138,6 +140,10 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
         // Never trust the sender ID supplied by the browser.
         if (payload.sender_id !== authenticatedUserId) {
           return ackError(ack, "Sender authentication mismatch");
+        }
+        if (typeof payload.receiver_id !== "string" || !/^[a-f0-9]{24}$/i.test(payload.receiver_id) ||
+          await isChatBlocked(authenticatedUserId, payload.receiver_id)) {
+          return ackError(ack, "Attachment could not be sent");
         }
 
         if (!allowedResourceTypes.has(payload.resource_type)) {
@@ -271,6 +277,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
             ? Conversation.findOneAndUpdate(
                 { participants: sortedParticipants } as any,
                 {
+                  $pull: { hiddenFor: { $in: sortedParticipants } },
                   $set: {
                     [`lastMessage.${senStr}`]: messageDoc._id,
                   },
@@ -284,6 +291,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
             : Conversation.findOneAndUpdate(
                 { participants: sortedParticipants } as any,
                 {
+                  $pull: { hiddenFor: { $in: sortedParticipants } },
                   $set: {
                     [`lastMessage.${senStr}`]: messageDoc._id,
                     [`lastMessage.${RecStr}`]: messageDoc._id,

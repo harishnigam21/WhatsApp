@@ -1,0 +1,15 @@
+import mongoose, { Schema } from "mongoose";
+
+const schema = new Schema({
+  _id: { type: String, required: true },
+  owner: { type: Schema.Types.ObjectId, required: true, index: true },
+  contactId: { type: Schema.Types.ObjectId, required: true },
+  muted: { type: Boolean, default: false },
+  favorite: { type: Boolean, default: false },
+  restricted: { type: Boolean, default: false },
+  blocked: { type: Boolean, default: false },
+  theme: { type: String, enum: ["default", "slate", "plum"], default: "default" },
+  list: { type: String, default: "" },
+});
+
+export default mongoose.model("ChatPreference", schema);

@@ -9,6 +9,7 @@ const conversationSchema = new Schema(
         required: true,
       },
     ],
+    hiddenFor: [Schema.Types.ObjectId],
     lastMessage: {
       type: Map,
       of: Schema.Types.ObjectId,

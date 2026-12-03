@@ -82,6 +82,9 @@ export default function RightPart({
   const [showAttachOptions, setShowAttachOptions] = useState<boolean>(false);
   const [switchTextArea, setSwitchTextArea] = useState<boolean>(false);
   const [contactInfo, setContactInfo] = useState<boolean>(false);
+  const [contactInfoSearch, setContactInfoSearch] = useState(false);
+  const preference = useAppSelector((state) => selectedContact ? state.chat.preferences?.[selectedContact._id] : undefined);
+  const chatTheme = preference?.theme;
   const [input, setInput] = useState<string>("");
   const [files, setFiles] = useState<
     { file: File; URL: string; message: string }[]
@@ -591,6 +594,7 @@ export default function RightPart({
           id="forContactInfo"
           title="Contact info"
           onClick={() => {
+            setContactInfoSearch(false);
             setContactInfo(true);
           }}
         >
@@ -644,11 +648,13 @@ export default function RightPart({
           </div>
         </div>
         <div className="flex flex-nowrap items-center gap-1 sm:gap-3">
-          <ConversationAudioCallButton receiverId={selectedContact._id} />
+          {!preference?.blocked && <ConversationAudioCallButton receiverId={selectedContact._id} />}
           {optionItem.map((item, i) => (
             <button
               type="button"
               disabled={item.name === "Video Call"}
+              id={item.name === "Search" ? "openChatSearch" : undefined}
+              onClick={() => { setContactInfoSearch(true); setContactInfo(true); }}
               aria-label={item.name}
               title={item.name}
               key={`rightbar/up_part/icon/${i}`}
@@ -671,14 +677,14 @@ export default function RightPart({
               <RightPartMenu
                 optionItem={optionItem}
                 setOptions={setOptions}
-                setContactInfo={setContactInfo}
+                setContactInfo={(value) => { setContactInfoSearch(false); setContactInfo(value); }}
               />
             )}
           </div>
         </div>
       </div>
       {/* body */}
-      <article className="relative flex min-h-0 w-full flex-1 flex-col">
+      <article className={`relative flex min-h-0 w-full flex-1 flex-col ${chatTheme === "slate" ? "bg-[#26374b]" : chatTheme === "plum" ? "bg-[#382638]" : ""}`}>
         <div
           className="absolute inset-0 bg-contain bg-center bg-repeat opacity-10 pointer-events-none"
           style={{
@@ -751,7 +757,9 @@ export default function RightPart({
             </div>
           </article>
           {/* input field */}
-          {selectedFor ? (
+          {preference?.blocked ? (
+            <p className="border-t border-borderhl/40 bg-bgsec p-3 text-center text-sm text-txpri/70">Unblock this contact in Contact Info to send messages.</p>
+          ) : selectedFor ? (
             <div className="w-full py-5 px-3 flex items-center justify-between flex-nowrap bg-bgsec/90">
               <div className="flex flex-nowrap items-center gap-4">
                 <button
@@ -915,7 +923,8 @@ export default function RightPart({
         <article className="absolute right-0 top-0 min-w-9/10 max-w-140 sm:min-w-100 lg:min-w-120 sm:max-w-160 h-full z-15 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)]">
           <ContactInfo
             setContactInfo={setContactInfo}
-            optionItem={optionItem}
+            initialView={contactInfoSearch ? "search" : undefined}
+            key={contactInfoSearch ? "search" : "info"}
           />
         </article>
       )}

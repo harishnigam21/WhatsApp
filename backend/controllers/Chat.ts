@@ -9,11 +9,17 @@ import redisConnect from "../config/redis_connect";
 import Contacts from "../models/Contacts";
 import { parseChatPage, encodeChatCursor } from "./chatPagination";
 
+const libraryViews = new Set(["media", "links", "docs", "starred", "search"]);
+
 export const getChat = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const page = parseChatPage(req.query.limit, req.query.cursor);
-    if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id) || !page) {
+    const view = req.query.view;
+    const query = req.query.q;
+    if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id) || !page ||
+      (view !== undefined && (typeof view !== "string" || !libraryViews.has(view))) ||
+      (view === "search" && (typeof query !== "string" || !query.trim() || query.length > 100))) {
       return res.status(400).json({ message: "Invalid chat ID or pagination parameters" });
     }
     const { limit, cursor } = page;
@@ -43,7 +49,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
     const targetId = new mongoose.Types.ObjectId(user._id);
-    const savedContact = cursor ? null : Contacts.findOne({
+    const savedContact = cursor || view ? null : Contacts.findOne({
       userId: currentUserId,
       fullPhone: user.fullPhone,
     }).select("name").lean();
@@ -56,6 +62,14 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           ] }] } : { createdAt: { $lte: cursor.date } })),
           deletedForEveryone: false,
           inTrash: { $nin: [currentUserId] },
+          ...(view && { deletedFor: { $ne: currentUserId } }),
+          ...(view === "starred" && { starred: currentUserId }),
+          ...(view === "media" && { attachments: { $elemMatch: { resource_type: { $in: ["image", "video"] } } } }),
+          ...(view === "docs" && { attachments: { $elemMatch: { resource_type: { $nin: ["image", "video"] } } } }),
+          ...(view === "links" && { content: /https?:\/\/[^\s<>]+/i }),
+          ...(view === "search" && typeof query === "string" && {
+            content: new RegExp(query.trim().replace(/[.*+?^\${}()|[\]\\]/g, "\\$&"), "i"),
+          }),
           $or: [
             { sender_id: currentUserId, receiver_id: targetId },
             { sender_id: targetId, receiver_id: currentUserId },
@@ -113,7 +127,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
     if (nextCursor) messages.pop();
     messages.reverse();
     const status = userSocketIds.has(id);
-    const data = cursor
+    const data = cursor || view
       ? { messages, next: nextCursor }
       : {
           _id: user._id,

@@ -7,7 +7,7 @@ import { messageSenderProfile } from "../services/messageSenderProfile";
 import { userSocketIds } from "../services/userSocketIds";
 import { syncSentMessage } from "../services/syncSentMessage";
 
-export function sendMessage(io: Server, socket: Socket) {
+export function sendMessage(io: Server, socket: Socket, isBlocked?: (sender: string, recipient: string) => Promise<boolean>) {
   const sender = socket.data.userId as string;
   if (!sender) throw new Error("Unauthenticated socket connection");
 
@@ -30,6 +30,10 @@ export function sendMessage(io: Server, socket: Socket) {
       const peerDevices = userSocketIds.get(receiver);
       const participants = [sender, receiver].sort().map((id) => new mongoose.Types.ObjectId(id));
       const existing = clientMessageId ? await Message.findOne(key) : null;
+      if (!existing && isBlocked && await isBlocked(sender, receiver)) {
+        reply?.({ sendMessage: { success: false, message: "Message could not be sent" } });
+        return;
+      }
       let created = false;
       let message = existing;
       if (!message) {
@@ -45,6 +49,7 @@ export function sendMessage(io: Server, socket: Socket) {
                 [`lastMessage.${receiver}`]: saved._id,
               },
               $setOnInsert: { participants },
+              $pull: { hiddenFor: { $in: participants } },
               ...(sender !== receiver && { $addToSet: { [`unreadCounts.${receiver}`]: saved._id } }),
             }, { session, upsert: true, setDefaultsOnInsert: false });
             if (sender !== receiver && !peerDevices?.size) {

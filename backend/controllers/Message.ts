@@ -5,6 +5,7 @@ import { getServerError } from "../utils/serverError";
 import mongoose, { AnyBulkWriteOperation } from "mongoose";
 import { io, userSocketIds } from "../server";
 import Conversation from "../models/Conversation";
+import { isChatBlocked } from "../socket/services/chatBlocking";
 
 function notifyMessageStar(userId: string, id: string, starred: boolean) {
   const devices = userSocketIds.get(userId);
@@ -14,7 +15,9 @@ function notifyMessageStar(userId: string, id: string, starred: boolean) {
 export const sendMsg = async (req: AuthRequest, res: Response) => {
   try {
     const { receiver_id, content } = req.body;
-    if (!receiver_id || content) {
+    if (typeof receiver_id !== "string" || !mongoose.isObjectIdOrHexString(receiver_id) ||
+      typeof content !== "string" || !content.trim() || content.length > 5000 ||
+      await isChatBlocked(String(req.user!._id), receiver_id)) {
       return res.status(400).json({ message: "Invalid Message" });
     }
     const message = await Message.create({

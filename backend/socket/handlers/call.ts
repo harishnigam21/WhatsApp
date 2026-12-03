@@ -98,8 +98,9 @@ const cancelRingingCall = (io: Server, session: CallSession, reason?: "caller_di
   io.to(session.callerSocketId).emit("call:cancelled-confirmed", payload);
 };
 
-export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCallRate = checkCallRate) => {
-  socket.on("call:initiate", (payload: InitiateCallPayload) => {
+export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCallRate = checkCallRate,
+  isBlocked?: (sender: string, recipient: string) => Promise<boolean>) => {
+  socket.on("call:initiate", async (payload: InitiateCallPayload) => {
     const attemptId = typeof payload?.attemptId === "string" && payload.attemptId.length <= 64
       ? payload.attemptId : undefined;
     try {
@@ -130,6 +131,11 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
         socket.emit("call:unavailable", { receiverId, attemptId });
         return;
       }
+      if (isBlocked && await isBlocked(callerId, receiverId)) {
+        socket.emit("call:unavailable", { receiverId, attemptId });
+        return;
+      }
+      if (socket.connected === false || !receiverSockets.size) return;
 
       const result = createCallSession({
         callerId,

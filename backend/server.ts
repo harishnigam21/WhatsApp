@@ -22,6 +22,7 @@ import { onOnlineChangeStatus } from "./socket/services/onOnlineChangeStatus";
 import { socketLogs } from "./socket/services/socketLogs";
 import { verifyUser } from "./socket/services/verifyUser";
 import { userSocketIds } from "./socket/services/userSocketIds";
+import { isChatBlocked } from "./socket/services/chatBlocking";
 import { registerCallHistoryNotifications } from "./socket/services/callHistoryNotifications";
 import { createSocketPolicy } from "./socket/services/socketPolicy";
 import { notifyChatPresence } from "./socket/services/chatPresence";
@@ -70,7 +71,7 @@ io.on("connection", (socket) => {
   userSocketIds.get(userId)!.add(socket.id);
   pendingOfflineUpdates.delete(userId);
   //sendMessage
-  sendMessage(io, socket);
+  sendMessage(io, socket, isChatBlocked);
   // mark seen all``
   seenAll(io, socket);
   // mark seen for one message
@@ -78,7 +79,7 @@ io.on("connection", (socket) => {
   //file upload
   registerFileUploadHandlers(io, socket);
   //call feature
-  registerCallHandlers(io, socket);
+  registerCallHandlers(io, socket, undefined, isChatBlocked);
   //on disconnect
   socket.on("disconnect", async (reason) => {
     const newDate = new Date();

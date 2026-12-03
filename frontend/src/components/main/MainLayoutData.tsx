@@ -2,10 +2,13 @@
 import {
   setActiveContact,
   setContact,
+  setChatPreferences,
+  type ChatPreference,
 } from "@/redux/slices/ChatSlice";
 import { setMainLoader } from "@/redux/slices/LayoutSlice";
 import { setLoginStatus, setUser, User } from "@/redux/slices/UserSlice";
-import { useAppDispatch } from "@/redux/Store";
+import { useAppDispatch, useAppSelector } from "@/redux/Store";
+import useApi from "@/hooks/useApi";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 export default function MainLayoutData({
@@ -15,6 +18,18 @@ export default function MainLayoutData({
 }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
+  const connected = useAppSelector((state) => state.socket.isConnected);
+  const { sendRequest } = useApi<ChatPreference[]>();
+  useEffect(() => {
+    if (!dataUser?._id || !connected) return;
+    let active = true;
+    void sendRequest("api/chat/preferences").then((response) => {
+      if (active && response.success && Array.isArray(response.data)) {
+        dispatch(setChatPreferences(response.data));
+      }
+    });
+    return () => { active = false; };
+  }, [connected, dataUser?._id, dispatch, sendRequest]);
   useEffect(() => {
     dispatch(setLoginStatus("loading"));
     dispatch(setContact([]));

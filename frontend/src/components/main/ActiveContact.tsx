@@ -38,10 +38,19 @@ export default function ActiveContact({
   };
 }) {
   const [filterSelected, setFiterSelected] = useState<string>("all");
-  const { activeContacts } = useAppSelector((store) => store.chat);
+  const { activeContacts, preferences } = useAppSelector((store) => store.chat);
   const { search, setSearch, filteredContacts } =
     useContactSearch<AContact>(activeContacts);
   const user = useAppSelector((store) => store.user.userInfo);
+  const listNames = [...new Set(Object.values(preferences ?? {}).map(({ list }) => list).filter(Boolean))];
+  const shownContacts = filteredContacts.filter((item) => {
+    if (filterSelected === "restricted") return preferences?.[item._id]?.restricted;
+    if (preferences?.[item._id]?.restricted) return false;
+    if (filterSelected === "unread") return item.unread > 0;
+    if (filterSelected === "favorites") return preferences?.[item._id]?.favorite;
+    if (filterSelected.startsWith("list:")) return preferences?.[item._id]?.list === filterSelected.slice(5);
+    return filterSelected === "all";
+  });
   return (
     <article className="flex flex-col absolute top-0 left-0 w-full h-full z-10 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)]">
       {/* heading */}
@@ -114,12 +123,14 @@ export default function ActiveContact({
             { name: "Unread", key: "unread" },
             { name: "Favorites", key: "favorites" },
             { name: "Groups", key: "Groups" },
+            ...(Object.values(preferences ?? {}).some(({ restricted }) => restricted) ? [{ name: "Restricted", key: "restricted" }] : []),
+            ...listNames.map((name) => ({ name, key: `list:${name}` })),
           ].map((item, i) => (
             <button
               key={`leftpart/filter/${i}`}
-              className={`${item.key.toLowerCase() == filterSelected ? "bg-pri/20" : "hover:bg-bgsec active:bg-bgsec"} bg-bgsec/50 text-txpri/75 rounded-full py-1 px-3 border border-borderhl/40 text-sm font-medium cursor-pointer transition-all`}
+              className={`${item.key === filterSelected ? "bg-pri/20" : "hover:bg-bgsec active:bg-bgsec"} bg-bgsec/50 text-txpri/75 rounded-full py-1 px-3 border border-borderhl/40 text-sm font-medium cursor-pointer transition-all`}
               onClick={() => {
-                setFiterSelected(item.key.toLowerCase());
+                setFiterSelected(item.key);
               }}
             >
               {item.name}
@@ -141,8 +152,8 @@ export default function ActiveContact({
             <p>Archived</p>
           </div>
         </div>
-        {filteredContacts.length > 0 ? (
-          filteredContacts.map((item, i) => (
+        {shownContacts.length > 0 ? (
+          shownContacts.map((item, i) => (
             <ActiveContactList
               key={`leftbar/contact/listed/${i}`}
               item={item}

@@ -1,6 +1,10 @@
 import express from "express";
 import jwtVerifier from "../middlewares/jwt/jwtVerifier";
 import { getChat } from "../controllers/Chat";
+import { deletePersonalChat, getChatPreferences, reportContact, updateChatPreference } from "../controllers/ChatPreferences";
 const router = express.Router();
-router.route("/:id").get(jwtVerifier, getChat);
+router.get("/preferences", jwtVerifier, getChatPreferences);
+router.patch("/:id/preferences", jwtVerifier, updateChatPreference);
+router.post("/:id/report", jwtVerifier, reportContact);
+router.route("/:id").get(jwtVerifier, getChat).delete(jwtVerifier, deletePersonalChat);
 export default router;

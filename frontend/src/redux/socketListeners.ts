@@ -2,6 +2,7 @@ import { RootState } from "./Store";
 import { listenerMiddleware } from "./listenerMiddleware";
 import { addReceiverMessage } from "./slices/ChatSlice";
 import { sendSocketRequest } from "./slices/SocketSlice";
+import toast from "react-hot-toast";
 listenerMiddleware.startListening({
   actionCreator: addReceiverMessage,
 
@@ -19,6 +20,10 @@ listenerMiddleware.startListening({
           },
         }),
       );
+    } else if (state.chat.preferences && !state.chat.preferences[data.sender_id]?.muted &&
+      !state.chat.preferences[data.sender_id]?.restricted) {
+      const sender = action.payload.sender?.name || state.chat.activeContacts.find(({ _id }) => _id === data.sender_id)?.name;
+      toast(sender ? `New message from ${sender}` : "New message", { id: `message:${data.sender_id}` });
     }
   },
 });
