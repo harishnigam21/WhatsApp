@@ -18,7 +18,7 @@ export default function Shell({
   dataChat,
   invite,
 }: {
-  dataChat: selectedContactType;
+  dataChat: selectedContactType | null;
   invite: boolean;
 }) {
   const dispatch = useAppDispatch();

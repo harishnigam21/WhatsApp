@@ -43,11 +43,11 @@ export const getChat = async (req: AuthRequest, res: Response) => {
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
     const targetId = new mongoose.Types.ObjectId(user._id);
-    const isInContact = !cursor && await Contacts.findOne({
+    const savedContact = cursor ? null : Contacts.findOne({
       userId: currentUserId,
       fullPhone: user.fullPhone,
-    });
-    const messages = await Message.aggregate([
+    }).select("name").lean();
+    const messagePage = Message.aggregate([
       {
         $match: {
           ...(cursor && (cursor.id ? { $and: [{ $or: [
@@ -108,6 +108,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
         },
       },
     ]);
+    const [isInContact, messages] = await Promise.all([savedContact, messagePage]);
     const nextCursor = messages.length > limit ? encodeChatCursor(messages[limit - 1]) : null;
     if (nextCursor) messages.pop();
     messages.reverse();
