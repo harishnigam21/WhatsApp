@@ -9,6 +9,7 @@ import redisConnect from "../../config/redis_connect";
 import User, { IUser } from "../../models/User";
 import Conversation from "../../models/Conversation";
 import { messageSenderProfile } from "../services/messageSenderProfile";
+import { syncSentMessage } from "../services/syncSentMessage";
 
 // Replace this with your actual database message service.
 
@@ -317,6 +318,8 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
           messageData,
           parent: messageDoc._id.toString(),
         });
+
+        syncSentMessage(io, socket, messageData);
 
         // Notify the recipient using your existing socket delivery logic.
         // Do not broadcast globally; target the authenticated recipient's

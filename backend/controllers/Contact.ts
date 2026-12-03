@@ -8,6 +8,11 @@ import crypto from "crypto";
 import ContactSyncSession from "../models/ContactSyncSession";
 import { io, userSocketIds } from "../server";
 
+function notifySavedContactsChanged(userId: string) {
+  const devices = userSocketIds.get(userId);
+  if (devices?.size) io.to([...devices]).emit("chatChanged", {});
+}
+
 export const createContact = async (req: AuthRequest, res: Response) => {
   try {
     const { name, phone, phoneCode } = req.body as {
@@ -62,6 +67,7 @@ export const createContact = async (req: AuthRequest, res: Response) => {
       },
     );
 
+    notifySavedContactsChanged(String(req.user!._id));
     return res.status(201).json({
       message: "Contact created",
       data: {
@@ -193,6 +199,7 @@ export const importContact = async (req: AuthRequest, res: Response) => {
       }
     }
 
+    notifySavedContactsChanged(String(req.user!._id));
     return res.status(201).json([...members, ...notMembers]);
   } catch (error) {
     getServerError(res, error, "importContact Controller");
@@ -575,6 +582,7 @@ export const uploadSyncContact = async (req: Request, res: Response) => {
       },
     );
     const QRwindow = userSocketIds.get(session.userId.toString());
+    notifySavedContactsChanged(session.userId.toString());
     if (QRwindow) {
       QRwindow.forEach((skt) => {
         io.to(skt).emit("addSyncContact", {

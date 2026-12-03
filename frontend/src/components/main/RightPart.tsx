@@ -28,7 +28,7 @@ import {
   ChevronsUp,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IoSendSharp } from "react-icons/io5";
 import Emoji from "../chat/Emoji";
 import AttachItems from "../chat/AttachItems";
@@ -98,9 +98,12 @@ export default function RightPart({
   const [loading, setLoading] = useState<boolean>(false);
   const [options, setOptions] = useState<boolean>(false);
   const MessageAreaRef = useRef<HTMLDivElement>(null);
+  const messageContentRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const hasUserScrolledForLoad = useRef(false);
-  const prevHeightRef = useRef<number>(0);
+  const followLatest = useRef(true);
+  const contactId = selectedContact?._id;
+  const latestMessageId = selectedContact?.messages.at(-1)?._id;
   const dispatch = useAppDispatch();
   const router = useRouter();
 
@@ -479,27 +482,25 @@ export default function RightPart({
     };
   }, [nextLoading, handleNextMessages]);
 
-  useEffect(() => {
-    if (!MessageAreaRef.current) return;
-    const rectA = MessageAreaRef.current;
-    const rectB = rectA?.firstElementChild as HTMLElement | null;
-    if (!rectA || !rectB) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const newHeight = entry.contentRect.height;
-        if (
-          newHeight > prevHeightRef.current &&
-          newHeight > rectA.clientHeight &&
-          prevHeightRef.current - rectA.clientHeight - rectA.scrollTop < 100
-        ) {
-          rectA.scrollTop = rectA.scrollHeight;
-        }
-        prevHeightRef.current = newHeight;
-      }
+  useLayoutEffect(() => {
+    const area = MessageAreaRef.current;
+    const content = messageContentRef.current;
+    if (!area || !content || !mainLayout.rightpart || inviteTemplate) return;
+
+    followLatest.current = true;
+    area.scrollTop = area.scrollHeight;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) area.scrollTop = area.scrollHeight;
     });
-    observer.observe(rectB);
+    observer.observe(content);
+    observer.observe(area);
     return () => observer.disconnect();
-  }, [MessageAreaRef, selectedContact?.bio]);
+  }, [contactId, inviteTemplate, mainLayout.rightpart]);
+
+  useLayoutEffect(() => {
+    const area = MessageAreaRef.current;
+    if (area && followLatest.current) area.scrollTop = area.scrollHeight;
+  }, [latestMessageId]);
 
   useEffect(() => {
     if (input.trim().length > 0) {
@@ -531,6 +532,7 @@ export default function RightPart({
   return (
     <RightPartPane
       visible={mainLayout.rightpart}
+      className="min-h-0 overflow-hidden"
       onContextMenu={(e) => {
         e.preventDefault();
         setOptions(true);
@@ -538,7 +540,7 @@ export default function RightPart({
     >
       {process.env.NODE_ENV === "development" && <CallTestPanel receiverId={selectedContact._id} />}
       {/* heading */}
-      <div className="w-full box-border py-3 px-1 sm:px-4 flex flex-nowrap justify-between gap-1 h-16 bg-bgsec/40">
+      <div className="w-full box-border py-3 px-1 sm:px-4 flex shrink-0 flex-nowrap justify-between gap-1 h-16 bg-bgsec/40">
         <div
           className="flex min-w-0 grow flex-nowrap items-center gap-2 whitespace-nowrap cursor-pointer sm:gap-3"
           id="forContactInfo"
@@ -631,19 +633,22 @@ export default function RightPart({
         </div>
       </div>
       {/* body */}
-      <article className="w-full h-full relative">
+      <article className="relative flex min-h-0 w-full flex-1 flex-col">
         <div
           className="absolute inset-0 bg-contain bg-center bg-repeat opacity-10 pointer-events-none"
           style={{
             backgroundImage: `url(${mediaList?.wCover?.src || mediaList?.wCover})`,
           }}
         />
-        <article className="relative w-full h-full bg-contain bg-center bg-repeat flex flex-col justify-between">
+        <article className="relative flex min-h-0 w-full flex-1 flex-col bg-contain bg-center bg-repeat">
           {/* chat area */}
           <article
             ref={MessageAreaRef}
             data-chat-scroll
-            className="grow overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl h-10 flex flex-col justify-end-safe"
+            onScroll={({ currentTarget: area }) => {
+              followLatest.current = area.scrollHeight - area.clientHeight - area.scrollTop <= 100;
+            }}
+            className="flex min-h-0 flex-1 flex-col justify-end-safe overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl"
           >
             {nextLoading ? (
               <div className="self-center mt-4">
@@ -665,7 +670,7 @@ export default function RightPart({
                 </div>
               )
             )}
-            {children}
+            <div ref={messageContentRef} className="shrink-0">{children}</div>
           </article>
           {Object.values(outbox).filter((item) => item.receiverId === selectedContact._id).map((item) => (
             <div key={item.id} className="mx-3 flex items-center justify-between gap-2 text-sm text-txpri/75" role="status">

@@ -6,6 +6,11 @@ import mongoose, { AnyBulkWriteOperation } from "mongoose";
 import { io, userSocketIds } from "../server";
 import Conversation from "../models/Conversation";
 
+function notifyMessageStar(userId: string, id: string, starred: boolean) {
+  const devices = userSocketIds.get(userId);
+  if (devices?.size) io.to([...devices]).emit("messageStarUpdated", { id, starred });
+}
+
 export const sendMsg = async (req: AuthRequest, res: Response) => {
   try {
     const { receiver_id, content } = req.body;
@@ -47,6 +52,7 @@ export const startMsg = async (req: AuthRequest, res: Response) => {
         .status(400)
         .json({ message: "Invalid operation on message", status: false });
     }
+    notifyMessageStar(String(userId), String(updateMsg._id), true);
     return res.status(200).json({ status: true });
   } catch (error) {
     getServerError(res, error, "startMsg");
@@ -70,6 +76,7 @@ export const unStartMsg = async (req: AuthRequest, res: Response) => {
         .status(400)
         .json({ message: "Invalid operation on message", status: false });
     }
+    notifyMessageStar(String(userId), String(updateMsg._id), false);
     return res.status(200).json({ status: true });
   } catch (error) {
     getServerError(res, error, "startMsg");
@@ -172,7 +179,18 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
         },
       ];
 
-      await Message.bulkWrite(msgBulk, { session });
+      const participants = {
+        $or: [
+          { sender_id: userId, receiver_id: scId },
+          { sender_id: scId, receiver_id: userId },
+        ],
+      };
+      await Message.bulkWrite(msgBulk.map((operation) => {
+        if ("updateMany" in operation) {
+          operation.updateMany.filter = { $and: [operation.updateMany.filter, participants] };
+        }
+        return operation;
+      }), { session });
       const [messagesAgg] = await Message.aggregate([
         {
           $facet: {
@@ -328,11 +346,16 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
         }
       });
     });
+    if (forDeletor.length) {
+      const devices = userSocketIds.get(userKey);
+      if (devices?.size) io.to([...devices]).emit("chatChanged", { contactId: scKey });
+    }
     const getKeys = Object.keys(forOppostition);
     if (getKeys.length > 0) {
       getKeys.forEach((item) => {
         const online = userSocketIds.get(item);
         if (online) {
+          if (online.size) io.to([...online]).emit("chatChanged", { contactId: userKey });
           online.forEach((skt) => {
             io.to(skt).emit("deleteMsgs", {
               ids: forOppostition[item],
@@ -346,5 +369,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
     return res.status(200).json(forDeletor);
   } catch (error) {
     getServerError(res, error, "deleteMsg", "Failed to delete message");
+  } finally {
+    await session.endSession();
   }
 };

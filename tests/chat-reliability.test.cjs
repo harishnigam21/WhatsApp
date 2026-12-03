@@ -8,6 +8,19 @@ const { deferred } = require("./support.cjs");
 const mongoose = require("../backend/node_modules/mongoose");
 const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
 const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
+const { default: chatReducer, addSenderMessage, setSelectedContact } = require("../frontend/src/redux/slices/ChatSlice.ts");
+
+test("a sent message synced to another browser creates a chat without adding unread messages", () => {
+  const recipient = { _id: "recipient", name: "Recipient", fullPhone: "123", pic: null };
+  const data = { _id: "text", sender_id: "sender", receiver_id: recipient._id, createdAt: new Date() };
+  let state = chatReducer(undefined, addSenderMessage({ data, recipient }));
+  assert.equal(state.activeContacts[0].unread, 0);
+  state = chatReducer(state, setSelectedContact({ _id: recipient._id, messages: [] }));
+  state = chatReducer(state, addSenderMessage({ data, recipient }));
+  state = chatReducer(state, addSenderMessage({ data, recipient }));
+  assert.equal(state.activeContacts[0].unread, 0);
+  assert.deepEqual(state.selectedContact.messages, [data]);
+});
 
 test("chat pagination validates limits and encodes both parts of its ordering key", () => {
   const date = new Date("2026-12-03T12:00:00.000Z");

@@ -8,6 +8,9 @@ import {
   addSenderMessage,
   bulkAddContact,
   clearUnread,
+  requestChatSync,
+  starMsg,
+  unstarMsg,
   updateChatUnread,
   Contact,
   deleteMsgR,
@@ -100,6 +103,7 @@ export const socketMiddleware: Middleware =
         });
         socket.on("connect", () => {
           store.dispatch(setConnectionStatus(true));
+          if (connectedBefore) store.dispatch(requestChatSync(undefined));
           if (isHistoryBinding()) store.dispatch(historySocketConnected(connectedBefore));
           connectedBefore = true;
         });
@@ -123,6 +127,9 @@ export const socketMiddleware: Middleware =
             );
           },
         );
+        socket.on("sentMessageSynced", (data: { messageData: MessageType; recipient?: Parameters<typeof addSenderMessage>[0]["recipient"] }) => {
+          store.dispatch(addSenderMessage({ data: data.messageData, recipient: data.recipient }));
+        });
         socket.on(
           "newAttachment",
           (data: {
@@ -154,6 +161,12 @@ export const socketMiddleware: Middleware =
         });
         socket.on("chatUnreadUpdated", (data: { contactId: string; unread: number }) => {
           store.dispatch(updateChatUnread(data));
+        });
+        socket.on("messageStarUpdated", ({ id, starred }: { id: string; starred: boolean }) => {
+          store.dispatch(starred ? starMsg({ id }) : unstarMsg({ id }));
+        });
+        socket.on("chatChanged", ({ contactId }: { contactId?: string }) => {
+          store.dispatch(requestChatSync(contactId));
         });
         socket.on("semiSeenDone", (data) => {
           const { messageIds, receiver_id } = data;

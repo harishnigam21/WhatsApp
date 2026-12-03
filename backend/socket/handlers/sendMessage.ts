@@ -5,6 +5,7 @@ import Message from "../../models/Message";
 import Conversation from "../../models/Conversation";
 import { messageSenderProfile } from "../services/messageSenderProfile";
 import { userSocketIds } from "../services/userSocketIds";
+import { syncSentMessage } from "../services/syncSentMessage";
 
 export function sendMessage(io: Server, socket: Socket) {
   const sender = socket.data.userId as string;
@@ -67,6 +68,7 @@ export function sendMessage(io: Server, socket: Socket) {
         content: message.content, seen: message.seen, createdAt: message.createdAt,
       };
       reply?.({ sendMessage: { success: true, messageData } });
+      if (created) syncSentMessage(io, socket, messageData);
       if (!created || sender === receiver || !peerDevices?.size) return;
 
       // A first message can arrive before the receiver has any conversation row.

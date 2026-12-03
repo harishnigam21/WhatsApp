@@ -64,6 +64,7 @@ interface initialStateType {
   selectionFor: string[];
   selectedFileIndex: string | null;
   rightPartActive: boolean;
+  sync: { version: number; contactId?: string };
 }
 const initialState: initialStateType = {
   selectedContact: null,
@@ -75,11 +76,15 @@ const initialState: initialStateType = {
   selectionFor: [],
   selectedFileIndex: null,
   rightPartActive: false,
+  sync: { version: 0 },
 };
 const ChatSlice = createSlice({
   name: "chat",
   initialState,
   reducers: {
+    requestChatSync: (state, action: PayloadAction<string | undefined>) => {
+      state.sync = { version: state.sync.version + 1, contactId: action.payload };
+    },
     setSelectedContact: (state, action: PayloadAction<selectedContactType>) => {
       state.selectedContact = action.payload;
     },
@@ -204,14 +209,20 @@ const ChatSlice = createSlice({
       state,
       action: PayloadAction<{
         data: MessageType;
+        recipient?: Pick<ActiveContact, "_id" | "name" | "lastSeen" | "fullPhone"> & { pic: string | null };
       }>,
     ) => {
-      const data = action.payload.data;
+      const { data, recipient } = action.payload;
       const findInActiveContact = state.activeContacts.findIndex(
         (item) => item._id == data.receiver_id,
       );
       if (findInActiveContact !== -1) {
-        state.activeContacts[findInActiveContact].lastMessage = data;
+        const chat = state.activeContacts[findInActiveContact];
+        if (new Date(data.createdAt).getTime() >= new Date(chat.lastMessage.createdAt).getTime()) {
+          chat.lastMessage = data;
+        }
+      } else if (recipient?._id === data.receiver_id) {
+        state.activeContacts.unshift({ ...recipient, pic: recipient.pic ?? "", lastMessage: data, unread: 0 });
       } else if (state.selectedContact?._id === data.receiver_id) {
         const contact = state.selectedContact;
         state.activeContacts.unshift({
@@ -221,14 +232,12 @@ const ChatSlice = createSlice({
         });
       }
       if (state.selectedContact?._id == data.receiver_id) {
-        state.selectedContact.messages = state.selectedContact.messages.filter(
-          (item) => item._id !== data._id,
-        );
-        state.selectedContact.messages.push(data);
-      } else {
-        if (findInActiveContact !== -1) {
-          state.activeContacts[findInActiveContact].unread =
-            state.activeContacts[findInActiveContact].unread + 1;
+        const messages = state.selectedContact.messages;
+        const existing = messages.findIndex(({ _id }) => _id === data._id);
+        if (existing >= 0) messages[existing] = data;
+        else {
+          messages.push(data);
+          messages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
         }
       }
     },
@@ -481,6 +490,7 @@ const ChatSlice = createSlice({
   },
 });
 export const {
+  requestChatSync,
   setSelectedContact,
   setSelectedContactLoading,
   clearSelectedContact,

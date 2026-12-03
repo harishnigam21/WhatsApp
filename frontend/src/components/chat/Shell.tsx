@@ -12,7 +12,7 @@ import { setInviteTemplate } from "@/redux/slices/LayoutSlice";
 import { sendSocketRequest } from "@/redux/slices/SocketSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 export default function Shell({
   dataChat,
@@ -26,6 +26,14 @@ export default function Shell({
   const isConnected = useAppSelector((state) => state.socket.isConnected);
   const activeContacts = useAppSelector((store) => store.chat.activeContacts);
   const router = useRouter();
+  const sync = useAppSelector((store) => store.chat.sync);
+  const handledSync = useRef(sync.version);
+
+  useEffect(() => {
+    if (handledSync.current === sync.version) return;
+    handledSync.current = sync.version;
+    if (dataChat?._id && (!sync.contactId || sync.contactId === dataChat._id)) router.refresh();
+  }, [dataChat?._id, router, sync]);
 
   useEffect(() => {
     if (invite) {

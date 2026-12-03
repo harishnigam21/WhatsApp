@@ -1,12 +1,12 @@
 "use client";
 
 import type { getMainPanels } from "./mainPanels";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ActiveContact from "./ActiveContact";
 import Contact from "./Contact";
 import { usePathname } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { mergeInitialContacts, setContact, type ActiveContact as ChatContact, type Contact as SavedContact } from "@/redux/slices/ChatSlice";
+import { mergeInitialContacts, setActiveContact, setContact, type ActiveContact as ChatContact, type Contact as SavedContact } from "@/redux/slices/ChatSlice";
 import useApi from "@/hooks/useApi";
 
 export default function LeftPart({
@@ -27,10 +27,14 @@ export default function LeftPart({
   const authenticated = useAppSelector((state) => state.user.loginStatus === "authenticated");
   const { sendRequest } = useApi<ChatContact[] | SavedContact[]>();
   const [contactsOwner, setContactsOwner] = useState<string>();
+  const syncVersion = useAppSelector((state) => state.chat.sync.version);
+  const loadedChatVersion = useRef(syncVersion);
+  const loadedContactsVersion = useRef(syncVersion);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (!mainLayout.leftpart || !authenticated || !userId || (showContact && contactsOwner === userId)) return;
+    if (!mainLayout.leftpart || !authenticated || !userId ||
+      (showContact && contactsOwner === userId && loadedContactsVersion.current === syncVersion)) return;
     let active = true;
     setError("");
     const path = showContact ? "api/users/contacts" : "api/users/active-contacts";
@@ -42,13 +46,16 @@ export default function LeftPart({
       }
       if (showContact) {
         dispatch(setContact(response.data as SavedContact[]));
+        loadedContactsVersion.current = syncVersion;
         setContactsOwner(userId);
       } else {
-        dispatch(mergeInitialContacts(response.data as ChatContact[]));
+        const chats = response.data as ChatContact[];
+        dispatch(loadedChatVersion.current === syncVersion ? mergeInitialContacts(chats) : setActiveContact(chats));
+        loadedChatVersion.current = syncVersion;
       }
     });
     return () => { active = false; };
-  }, [attempt, authenticated, contactsOwner, dispatch, mainLayout.leftpart, sendRequest, showContact, userId]);
+  }, [attempt, authenticated, contactsOwner, dispatch, mainLayout.leftpart, sendRequest, showContact, syncVersion, userId]);
 
   useEffect(() => {
     if (pathname == "/contact") {

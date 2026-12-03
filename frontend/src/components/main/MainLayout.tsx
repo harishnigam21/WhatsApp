@@ -45,7 +45,7 @@ export default function MainLayout({
   }, [selectedContact]);
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
-    <section className={`relative w-full flex overflow-hidden ${showCalls ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
+    <section className={`relative w-full flex overflow-hidden ${showCalls || conversationActive ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
       <AudioCallInterface />
       {process.env.NODE_ENV === "development" && hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
         <CallTestPanel />
