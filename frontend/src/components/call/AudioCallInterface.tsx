@@ -12,7 +12,6 @@ import CallAudioOutput from "./CallAudioOutput";
 const outcomes: Partial<Record<CallState["status"], string>> = {
   ended: "Call ended", failed: "Call failed", missed: "Call unanswered",
   cancelled: "Call cancelled", rejected: "Call declined", busy: "Contact is busy",
-  unavailable: "Contact is unavailable",
 };
 
 const microphoneErrors = new Set([
@@ -48,16 +47,26 @@ export default function AudioCallInterface() {
   const dispatch = useAppDispatch();
   const call = useAppSelector((state) => state.call);
   const otherId = call.direction === "incoming" ? call.callerId : call.receiverId;
-  const profile = useAppSelector(({ chat, callHistory }) => {
-    if (!otherId || !isActiveCall(call.status)) return;
+  const profile = useAppSelector(({ chat, callHistory }): {
+    name: string | null;
+    pic?: string | null;
+    fullPhone?: string;
+    phone?: string;
+    phoneCode?: string;
+  } | undefined => {
+    if (!otherId || (!isActiveCall(call.status) && call.status !== "unavailable")) return;
     return (chat.selectedContact?._id === otherId ? chat.selectedContact : undefined)
       ?? chat.Contacts?.find((contact) => contact._id === otherId)
       ?? chat.activeContacts?.find((contact) => contact._id === otherId)
       ?? callHistory.items.find((item) => item.otherParticipant._id === otherId)?.otherParticipant;
   });
+  const mobileNumber = profile?.fullPhone || (profile?.phone ? `${profile.phoneCode ?? ""}${profile.phone}` : undefined);
+  const displayName = profile?.name?.trim() || mobileNumber?.trim();
   const announced = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const outcome = outcomes[call.status];
+    const outcome = call.status === "unavailable"
+      ? displayName ? `${displayName} is unavailable` : "This call couldn’t be connected"
+      : outcomes[call.status];
     if (call.type !== "audio" || !outcome) {
       announced.current = undefined;
       return;
@@ -66,7 +75,7 @@ export default function AudioCallInterface() {
     if (announced.current === key) return;
     announced.current = key;
     if (!call.error || !microphoneErrors.has(call.error)) toast(outcome);
-  }, [call.callId, call.createdAt, call.endedAt, call.error, call.status, call.type]);
+  }, [call.callId, call.createdAt, call.endedAt, call.error, call.status, call.type, displayName]);
 
   if (call.type !== "audio" || !isActiveCall(call.status)) return null;
 
@@ -87,7 +96,7 @@ export default function AudioCallInterface() {
       <div className="flex items-center gap-3">
         <CallAvatar key={profile?.pic ?? otherId} pic={profile?.pic} />
         <div className="min-w-0">
-          <h2 className="truncate font-semibold">{profile?.name || "Unknown contact"}</h2>
+          <h2 className="truncate font-semibold">{displayName || "Unknown contact"}</h2>
           <p role="status" className="text-sm text-txsec">{status}</p>
           {audioStillConnected && <p className="text-sm text-txsec">Audio is still connected.</p>}
           {connected && call.connectedAt && <p aria-label="Call duration" className="mt-0.5 text-sm"><CallDuration connectedAt={call.connectedAt} /></p>}

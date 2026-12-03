@@ -37,19 +37,22 @@ export default function Contact({
   return (
     <article
       ref={sectionRef}
-      className={`flex flex-col gap-2 absolute top-0 left-0 ${showContact ? "w-full opacity-100" : "w-0 opacity-0 p-0"} transition-all ease-in-out h-full z-20 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)] duration-500 whitespace-nowrap overflow-x-hidden`}
+      inert={!showContact}
+      className="absolute inset-0 flex flex-col gap-2 overflow-hidden whitespace-nowrap bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)]"
     >
       <div className="flex flex-col gap-2 sticky top-0 p-3">
         {/* heading */}
         <div className="flex flex-nowrap justify-between gap-2 items-center">
           <div className="flex flex-nowrap gap-3 items-center">
-            <div
+            <button
+              type="button"
               id="contactGoBack"
-              className="p-2 hover:bg-bgsec active:bg-bgsec rounded-full cursor-pointer transition-all"
+              aria-label="Back to chats"
+              className="rounded-full p-2 transition-colors hover:bg-bgsec active:bg-bgsec"
               onClick={() => setShowContact(false)}
             >
               <ArrowLeft size={20} />
-            </div>
+            </button>
             <p className="mb-1">New Chat</p>
           </div>
           <IoKeypad className="size-6" />

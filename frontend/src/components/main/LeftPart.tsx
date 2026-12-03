@@ -70,24 +70,32 @@ export default function LeftPart({
         setOptions(true);
       }}
     >
-      {/* Contact*/}
-      <Contact
-        showContact={showContact}
-        setShowContact={setShowContact}
-        searchFocus={searchFocus}
-        setSearcFocus={setSearcFocus}
-      />
-      {/* Active contact */}
-      <ActiveContact
-        options={options}
-        setOptions={setOptions}
-        searchFocus={searchFocus}
-        setSearcFocus={setSearcFocus}
-        setShowContact={setShowContact}
-        sidebarpop={sidebarpop}
-        setSidebarPop={setSidebarPop}
-        mainLayout={mainLayout}
-      />
+      <div className="absolute inset-0 overflow-hidden">
+        <div
+          className={`absolute inset-0 transition-transform duration-300 ease-in-out motion-reduce:transition-none ${showContact ? "translate-x-full" : "translate-x-0"}`}
+        >
+          <div className="absolute inset-y-0 right-full w-full">
+            <Contact
+              showContact={showContact}
+              setShowContact={setShowContact}
+              searchFocus={searchFocus}
+              setSearcFocus={setSearcFocus}
+            />
+          </div>
+          <div className="absolute inset-0" inert={showContact}>
+            <ActiveContact
+              options={options}
+              setOptions={setOptions}
+              searchFocus={searchFocus}
+              setSearcFocus={setSearcFocus}
+              setShowContact={setShowContact}
+              sidebarpop={sidebarpop}
+              setSidebarPop={setSidebarPop}
+              mainLayout={mainLayout}
+            />
+          </div>
+        </div>
+      </div>
       {error && <div className="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-2 rounded-lg bg-bgsec p-3" role="alert">
         <span>{error}</span>
         <button type="button" className="font-semibold text-pri" onClick={() => retry((value) => value + 1)}>Retry</button>
