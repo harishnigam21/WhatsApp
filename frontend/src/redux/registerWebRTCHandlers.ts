@@ -10,6 +10,7 @@ import {
   type IceConfiguration,
 } from "@/services/webrtc/IceConfigurationService";
 import { getAudioCallStats } from "@/services/webrtc/getAudioCallStats";
+import type { MediaFailureEvent } from "@/services/calling/registerPendingCallEnd";
 
 interface WebRTCStore {
   dispatch: Dispatch<UnknownAction>;
@@ -40,6 +41,7 @@ interface Exchange {
   remote?: Description;
   remoteApplied: boolean;
   descriptionDelivery: Delivery;
+  connectedDelivery: Delivery;
   candidates: Map<string, { candidate: RTCIceCandidateInit; delivery: Delivery }>;
   completeAt?: number;
 }
@@ -107,7 +109,7 @@ const isDescription = (value: RTCSessionDescriptionInit, type: Description["type
 export const registerWebRTCHandlers = (
   socket: Socket,
   store: WebRTCStore,
-  onFailure: (callId: string, reason: string) => void,
+  onFailure: (callId: string, reason: string, failure: { event: MediaFailureEvent; generation: number }) => void,
 ) => {
   let session: Session | undefined;
   const getCall = () => (store.getState() as { call: CallState }).call;
@@ -138,10 +140,14 @@ export const registerWebRTCHandlers = (
     webRTCService.cleanup();
   };
 
-  const fail = (current: Session, reason: string) => {
+  const fail = (current: Session, reason: string, event: MediaFailureEvent = "call:media-failed") => {
     if (!isCurrent(current)) return;
-    onFailure(current.callId, reason);
+    onFailure(current.callId, reason, { event, generation: current.exchange?.generation ?? 0 });
   };
+
+  const failRecoveryDeadline = (current: Session) =>
+    fail(current, "Media recovery deadline expired",
+      (current.recovery?.attempts ?? 0) >= MAX_RESTARTS ? "call:ice-recovery-exhausted" : "call:media-failed");
 
   const beginRecovery = (current: Session, reason: string | null, wait: number, forced = false) => {
     const now = performance.now();
@@ -180,6 +186,7 @@ export const registerWebRTCHandlers = (
       localApplied: false,
       remoteApplied: false,
       descriptionDelivery: newDelivery(),
+      connectedDelivery: newDelivery(),
       candidates: new Map(),
     };
     current.exchange = exchange;
@@ -324,7 +331,9 @@ export const registerWebRTCHandlers = (
     const pending = { socketId };
     delivery.pending = pending;
     delivery.attempts++;
-    socket.timeout(ACK_TIMEOUT).emit(
+    const isConnectedReport = delivery === exchange.connectedDelivery;
+    const sender = isConnectedReport ? socket.volatile : socket;
+    sender.timeout(ACK_TIMEOUT).emit(
       event, { callId: current.callId, generation: exchange.generation, ...data },
       (error: Error | null, ack?: MediaAck) => {
         if (!isCurrent(current) || current.exchange !== exchange ||
@@ -337,7 +346,7 @@ export const registerWebRTCHandlers = (
           ack.reason !== "signaling_unavailable" && ack.reason !== "rate_limited") {
           // A newer offer may already be on its way to this receiver.
           delivery.attempts = MAX_DELIVERIES;
-          update({ mediaRecoveryFailure: ack.reason });
+          if (!isConnectedReport) update({ mediaRecoveryFailure: ack.reason });
         }
       },
     );
@@ -428,7 +437,7 @@ export const registerWebRTCHandlers = (
     const now = performance.now();
     const healthy = isHealthy(current.pc);
     if (current.recovery && now >= current.recovery.deadline) {
-      fail(current, "Media recovery deadline expired");
+      failRecoveryDeadline(current);
       return;
     }
     if (healthy && current.recovery && !current.recovery.attempts && !current.recovery.forced) {
@@ -441,7 +450,7 @@ export const registerWebRTCHandlers = (
     if (current.offer && !current.caller) {
       if (current.offer.generation > (current.exchange?.generation ?? 0)) {
         if ((current.recovery?.attempts ?? 0) >= MAX_RESTARTS) {
-          fail(current, "ICE restart attempts exhausted");
+          fail(current, "ICE restart attempts exhausted", "call:ice-recovery-exhausted");
           return;
         }
         await answerOffer(current, current.offer);
@@ -460,6 +469,9 @@ export const registerWebRTCHandlers = (
       publish(current, exchange);
       if (exchange.remoteApplied && exchange.descriptionDelivery.acknowledged) {
         exchange.completeAt ??= performance.now();
+        if (isHealthy(current.pc)) {
+          send(current, exchange, "call:media-connected", {}, exchange.connectedDelivery);
+        }
       }
     }
 
@@ -479,7 +491,7 @@ export const registerWebRTCHandlers = (
     }
     if (time < recovery.restartAt || time < recovery.nextAttemptAt) return;
     if (recovery.attempts >= MAX_RESTARTS) {
-      fail(current, "ICE restart attempts exhausted");
+      fail(current, "ICE restart attempts exhausted", "call:ice-recovery-exhausted");
     } else if (current.caller) {
       await createOffer(current, !!exchange);
       if (isCurrent(current) && ready() && current.exchange) publish(current, current.exchange);
@@ -539,7 +551,7 @@ export const registerWebRTCHandlers = (
       timer: setInterval(() => {
         // The deadline also bounds browser operations that never settle.
         if (current.recovery && performance.now() >= current.recovery.deadline) {
-          fail(current, "Media recovery deadline expired");
+          failRecoveryDeadline(current);
         } else {
           if (!isHealthy(current.pc) && performance.now() >= current.initialDeadline && isCurrent(current)) {
             current.initialDeadline = Infinity;
@@ -561,6 +573,9 @@ export const registerWebRTCHandlers = (
     if (!current || !isCurrent(current) || !ready()) return;
     const exchange = current.exchange;
     if (exchange) {
+      // The server forgets a disconnected binding's observation until re-reported.
+      exchange.connectedDelivery.pending = undefined;
+      exchange.connectedDelivery = newDelivery();
       for (const delivery of [exchange.descriptionDelivery, ...Array.from(exchange.candidates.values(), (entry) => entry.delivery)]) {
         if (!delivery.acknowledged) {
           delivery.pending = undefined;

@@ -39,8 +39,9 @@ export interface RecoverCallPayload {
 
 export type EndCallResponse =
   | { success: true; outcome: "ended" | "already_ended" }
+  | { success: false; reason: "stale_generation"; generation: number }
   | { success: false; reason: "invalid_payload" | "unauthorized" | "call_not_accepted" |
-      "participant_still_connected" | "recovery_period_expired" };
+      "participant_still_connected" | "recovery_period_expired" | "rate_limited" };
 
 export type CallParticipantAvailability =
   | { status: "connected"; disconnectedAt: null; recoveryDeadline: null; remainingMs: null }

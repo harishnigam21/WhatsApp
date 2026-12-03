@@ -1,6 +1,5 @@
 import type { Server, Socket } from "socket.io";
 import type {
-  CallEndReason,
   CallMediaCandidate,
   CallMediaReference,
   CallParticipant,
@@ -20,13 +19,10 @@ type MediaError =
 type Acknowledge = (result: { success: true } | { success: false; reason: MediaError }) => void;
 const MAX_CANDIDATES = 128;
 
-type ReportedMediaFailure = Extract<CallEndReason, "media_failed" | "ice_recovery_exhausted">;
-
 export const registerCallMediaHandlers = (
   io: Server,
   socket: Socket,
   limit: CheckCallRate,
-  onMediaFailure: (session: CallSession, reason: ReportedMediaFailure) => void,
 ) => {
   const getBinding = (callId: string) => {
     const session = getCallSession(callId);
@@ -46,16 +42,13 @@ export const registerCallMediaHandlers = (
     const ready = socket.connected && !session.callerRecovery.disconnectedAt &&
       session.receiverRecovery?.disconnectedAt === null &&
       io.sockets.sockets.has(peerId);
-    const recovery = role === "caller" ? session.callerRecovery : session.receiverRecovery;
-    const localReady = socket.connected && recovery?.disconnectedAt === null;
-    return { session, role, peerId, ready, localReady };
+    return { session, role, peerId, ready };
   };
 
   const register = <T extends CallMediaReference>(
     name: string,
     category: CallRateCategory,
     handle: (payload: T, binding: { session: CallSession; role: CallParticipant; peerId: string }) => MediaError | void,
-    requiresPeer = true,
   ) => {
     socket.on(name, (payload: T, ack?: Acknowledge) => {
       const reply = typeof ack === "function" ? ack : undefined;
@@ -71,7 +64,7 @@ export const registerCallMediaHandlers = (
       }
       const binding = getBinding(payload.callId);
       const reason = !binding ? "unauthorized" :
-        !(requiresPeer ? binding.ready : binding.localReady) ? "signaling_unavailable" : handle(payload, binding);
+        !binding.ready ? "signaling_unavailable" : handle(payload, binding);
       if (reason) reply?.({ success: false, reason });
       else reply?.({ success: true });
     });
@@ -160,16 +153,6 @@ export const registerCallMediaHandlers = (
     if (!session.mediaNegotiation.answer) return "invalid_payload";
     reportCallMediaConnected(session, generation, role, socket.id);
   });
-
-  const registerMediaFailure = (event: string, reason: ReportedMediaFailure, minimumGeneration: number) =>
-    register<CallMediaReference>(event, "mediaReport", ({ generation }, { session }) => {
-      if (generation !== (session.mediaNegotiation?.generation ?? 0)) return "stale_generation";
-      if (generation < minimumGeneration) return "invalid_payload";
-      onMediaFailure(session, reason);
-    }, false);
-
-  registerMediaFailure("call:media-failed", "media_failed", 0);
-  registerMediaFailure("call:ice-recovery-exhausted", "ice_recovery_exhausted", 2);
 
   register<CallMediaReference>("call:sync-media", "replay", ({ callId }, { session, role }) => {
     const current = session.mediaNegotiation;

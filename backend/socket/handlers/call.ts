@@ -379,18 +379,19 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
 
     // Acceptance may already have committed while the caller was cancelling.
     if (session.status === "accepted") {
-    endAcceptedCall(io, session, callerId, "caller_cancelled");
+      endAcceptedCall(io, session, callerId, "caller_cancelled");
     } else if (session.status === "ringing") {
       cancelRingingCall(io, session);
     }
   });
 
-  socket.on("call:end", (
-    payload: { callId: string; recoveryToken?: string },
+  const terminate = (reason: "hangup" | "media_failed" | "ice_recovery_exhausted") => (
+    payload: { callId: string; recoveryToken?: string; generation?: number },
     acknowledge?: (response: EndCallResponse) => void,
   ) => {
     const reply = typeof acknowledge === "function" ? acknowledge : undefined;
-    if (typeof payload?.callId !== "string") {
+    if (typeof payload?.callId !== "string" || (reason !== "hangup" &&
+      (typeof payload.generation !== "number" || !Number.isSafeInteger(payload.generation) || payload.generation < 0))) {
       reply?.({ success: false, reason: "invalid_payload" });
       return;
     }
@@ -433,13 +434,25 @@ export const registerCallHandlers = (io: Server, socket: Socket, limit: CheckCal
       }
     }
 
-    endAcceptedCall(io, session, userId, "hangup", socket.id);
+    if (reason !== "hangup") {
+      if (!limit(userId, "mediaReport")) {
+        reply?.({ success: false, reason: "rate_limited" });
+        return;
+      }
+      const generation = session.mediaNegotiation?.generation ?? 0;
+      if (payload.generation !== generation) {
+        reply?.({ success: false, reason: "stale_generation", generation });
+        return;
+      }
+    }
+    endAcceptedCall(io, session, userId, reason, socket.id);
     reply?.({ success: true, outcome: "ended" });
-  });
+  };
 
-  registerCallMediaHandlers(io, socket, limit, (session, reason) => {
-    endAcceptedCall(io, session, socket.data.userId as string, reason, socket.id);
-  });
+  socket.on("call:end", terminate("hangup"));
+  socket.on("call:media-failed", terminate("media_failed"));
+  socket.on("call:ice-recovery-exhausted", terminate("ice_recovery_exhausted"));
+  registerCallMediaHandlers(io, socket, limit);
 
   socket.on(
     "call:recover",

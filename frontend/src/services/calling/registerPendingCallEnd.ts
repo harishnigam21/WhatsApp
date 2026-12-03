@@ -1,14 +1,17 @@
 import type { Socket } from "socket.io-client";
 
+export type MediaFailureEvent = "call:media-failed" | "call:ice-recovery-exhausted";
+
 interface EndRequest {
   callId: string;
   boundSocketId?: string;
   token?: string;
+  failure?: { event: MediaFailureEvent; generation: number };
 }
 
 type EndResponse =
   | { success: true; outcome: "ended" | "already_ended" }
-  | { success: false; reason: string };
+  | { success: false; reason: string; generation?: number };
 
 interface PendingEnd extends EndRequest {
   attempts: number;
@@ -57,15 +60,27 @@ export const registerPendingCallEnd = (socket: Socket) => {
     // Avoid buffering a credential-bearing packet across a disconnect.
     const sender = needsToken ? socket.volatile : socket;
     sender.timeout(ACK_TIMEOUT_MS).emit(
-      "call:end",
-      needsToken ? { callId: request.callId, recoveryToken: request.token } : { callId: request.callId },
+      request.failure?.event ?? "call:end",
+      {
+        callId: request.callId,
+        ...(request.failure ? { generation: request.failure.generation } : {}),
+        ...(needsToken ? { recoveryToken: request.token } : {}),
+      },
       (error: Error | null, response?: EndResponse) => {
         if (pending.get(request.callId) !== request || request.inFlight !== attempt ||
           socket.id !== attempt.socketId) return;
         request.inFlight = undefined;
-        if ((!error && response &&
-          (response.success || response.reason !== "participant_still_connected")) ||
-          request.attempts >= MAX_ATTEMPTS) {
+        let retry = !!error || !response;
+        if (!error && response && !response.success) {
+          retry = ["participant_still_connected", "rate_limited"].includes(response.reason);
+          if (request.failure && response.reason === "stale_generation" &&
+            typeof response.generation === "number" && Number.isSafeInteger(response.generation) &&
+            response.generation >= 0) {
+            request.failure.generation = response.generation;
+            retry = true;
+          }
+        }
+        if (!retry || request.attempts >= MAX_ATTEMPTS) {
           remove(request.callId);
           return;
         }

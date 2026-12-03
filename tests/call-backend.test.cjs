@@ -199,7 +199,9 @@ test("history records rejection, cancellation, ringing loss, timeout and media f
   await f.clock.advance(30_000);
   ({ callId } = f.accept());
   assert.equal(f.other.send("call:media-failed", { callId, generation: 0 }).reason, "unauthorized");
-  assert.equal(f.b.send("call:ice-recovery-exhausted", { callId, generation: 0 }).reason, "invalid_payload");
+  assert.deepEqual(f.b.send("call:ice-recovery-exhausted", { callId, generation: 1 }), {
+    success: false, reason: "stale_generation", generation: 0,
+  });
   assert.ok(f.b.send("call:media-failed", { callId, generation: 0, endReason: "untrusted" }).success);
   ({ callId } = f.accept());
   assert.ok(f.a.send("call:offer", { callId, generation: 2, offer: { type: "offer", sdp: "v=0" } }).success);
@@ -228,6 +230,23 @@ test("history finalizes a ringing call when the caller or last receiver device d
   f.other.drop();
   assert.equal(f.records.at(-1).status, "missed");
   assert.equal(f.records.at(-1).reason, "receiver_disconnected");
+});
+
+test("a replacement binding can deliver terminal media failure with its recovery token", (t) => {
+  const f = fixture(t);
+  const { callId, recoveryToken } = f.accept();
+  const request = { callId, generation: 0, recoveryToken };
+  assert.equal(f.aTab.send("call:media-failed", request).reason, "participant_still_connected");
+  f.a.drop();
+  assert.equal(f.records.at(-1).status, "accepted");
+  assert.equal(f.stranger.send("call:media-failed", request).reason, "unauthorized");
+  assert.equal(f.aTab.send("call:media-failed", { callId, generation: 0 }).reason, "unauthorized");
+  assert.equal(f.aTab.send("call:media-failed", request).outcome, "ended");
+  assert.equal(f.aTab.send("call:media-failed", request).outcome, "already_ended");
+  assert.equal(f.b.send("call:end", { callId }).outcome, "already_ended");
+  assert.deepEqual(f.records.map(({ status, reason }) => [status, reason]), [
+    ["ringing", undefined], ["accepted", undefined], ["failed", "media_failed"],
+  ]);
 });
 
 test("calling still signals successfully when history storage is disconnected", (t) => {

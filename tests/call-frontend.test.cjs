@@ -120,6 +120,82 @@ function dynamicTurnResponse(ttl = 130) {
   });
 }
 
+test("caller reports connected media after the answer, retries lost delivery and re-reports on a new binding", async (t) => {
+  const f = fixture(t);
+  await f.boot();
+  f.ack("call:offer");
+  f.peer.change("connected");
+  await settle();
+  assert.equal(f.last("call:media-connected"), undefined);
+  f.answer(1);
+  await settle();
+  const lost = f.last("call:media-connected");
+  assert.deepEqual(lost.data, { callId: "call", generation: 1 });
+  lost.ack(new Error("timeout"));
+  await f.clock.advance(500);
+  const acknowledged = f.last("call:media-connected");
+  assert.notEqual(acknowledged, lost);
+  acknowledged.ack(null, { success: true });
+  await f.clock.advance(1_000);
+  assert.equal(f.last("call:media-connected"), acknowledged);
+  const connectedAt = f.call.connectedAt;
+  f.drop();
+  f.connect("new-binding");
+  f.last("call:recover").ack(null, f.recoveryAck());
+  await settle();
+  assert.notEqual(f.last("call:media-connected"), acknowledged);
+  assert.deepEqual(f.last("call:media-connected").data, lost.data);
+  assert.equal(f.call.connectedAt, connectedAt);
+});
+
+test("receiver waits for its answer acknowledgment and replaces a pending report on ICE restart", async (t) => {
+  const f = fixture(t);
+  await f.boot("incoming");
+  f.offer(1);
+  await settle();
+  f.peer.change("connected");
+  await settle();
+  assert.equal(f.last("call:media-connected"), undefined);
+  f.ack("call:answer");
+  await settle();
+  const old = f.last("call:media-connected");
+  assert.equal(old.data.generation, 1);
+  const connectedAt = f.call.connectedAt;
+  f.offer(2);
+  await settle();
+  old.ack(null, { success: true });
+  f.ack("call:answer");
+  await settle();
+  const restarted = f.last("call:media-connected");
+  assert.deepEqual(restarted.data, { callId: "call", generation: 2 });
+  assert.equal(f.call.connectedAt, connectedAt);
+  f.controller.endCall();
+  f.ack("call:end");
+  restarted.ack(new Error("late timeout"));
+  await f.clock.advance(2_000);
+  assert.equal(f.last("call:media-connected"), restarted);
+});
+
+test("terminal media failure retries on a replacement socket without emitting a normal hang-up", async (t) => {
+  const f = fixture(t);
+  await f.establish();
+  f.drop();
+  f.peer.change("closed");
+  assert.equal(f.call.status, "failed");
+  f.controller.endCall();
+  f.connect("replacement");
+  const initial = f.last("call:media-failed");
+  assert.deepEqual(initial.data, { callId: "call", generation: 1, recoveryToken: "fixture" });
+  initial.ack(null, { success: false, reason: "stale_generation", generation: 2 });
+  await f.clock.advance(1_000);
+  assert.deepEqual(f.last("call:media-failed").data, { ...initial.data, generation: 2 });
+  f.ack("call:media-failed");
+  await f.clock.advance(1_000);
+  assert.equal(f.last("call:end"), undefined);
+  assert.equal(f.sent.filter(({ event }) => event === "call:media-failed").length, 2);
+  assert.equal(f.clock.size, 0);
+});
+
 function selectedPair(localType) {
   return new Map([
     ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
@@ -221,9 +297,11 @@ test("long call renewal refreshes a relay pair through existing recovery and lea
         await settle();
         await f.clock.advance(1_500);
         assert.equal(f.call.mediaRecoveryStatus, "idle");
+        assert.equal(f.last("call:media-connected").data.generation, 2);
       } else {
         assert.deepEqual(f.peer.operations, []);
         assert.equal(f.peer.configuration.iceServers[1].username, originalUsername);
+        assert.equal(f.last("call:media-connected").data.generation, 1);
       }
       assert.equal(f.createCount, 1);
       assert.equal(f.call.connectedAt, originalConnectedAt);
@@ -508,7 +586,8 @@ test("restart attempts exhaust, and a signaling deadline independently releases 
   assert.equal(f.peer.restarts, 3);
   assert.equal(f.call.status, "failed");
   assert.equal(f.call.mediaRecoveryFailure, "ICE restart attempts exhausted");
-  f.last("call:end").ack(null, { success: true });
+  f.last("call:ice-recovery-exhausted").ack(null, { success: true });
+  assert.equal(f.last("call:end"), undefined);
   assert.equal(f.clock.size, 0);
 
   await f.establish();

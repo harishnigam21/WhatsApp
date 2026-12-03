@@ -4,7 +4,7 @@ import { CallState, CallType, setCall, resetCall } from "./slices/CallSlice";
 import { callRecoveryService } from "@/services/calling/CallRecoveryService";
 import { canRecoverCall } from "@/services/calling/canRecoverCall";
 import { registerSignalingRecovery } from "@/services/calling/registerSignalingRecovery";
-import { registerPendingCallEnd } from "@/services/calling/registerPendingCallEnd";
+import { registerPendingCallEnd, type MediaFailureEvent } from "@/services/calling/registerPendingCallEnd";
 import { registerWebRTCHandlers } from "./registerWebRTCHandlers";
 
 interface CallSocketStore {
@@ -60,7 +60,11 @@ export const registerCallSocketHandlers = (
     });
   };
 
-  const endLocally = (status: "ended" | "failed", changes?: Partial<CallState>) => {
+  const endLocally = (
+    status: "ended" | "failed",
+    changes?: Partial<CallState>,
+    failure?: { event: MediaFailureEvent; generation: number },
+  ) => {
     const call = getCall();
     if (!call.callId || (call.status !== "connected" && call.status !== "connecting")) return;
 
@@ -69,6 +73,7 @@ export const registerCallSocketHandlers = (
       callId: call.callId,
       boundSocketId: call.signalingStatus === "connected" ? socket.id : undefined,
       token: credentials?.callId === call.callId ? credentials.token : undefined,
+      failure,
     };
     finish(status, changes);
     pendingEnd.queue(request);
@@ -82,10 +87,10 @@ export const registerCallSocketHandlers = (
     else finish("failed", changes);
   };
 
-  const media = registerWebRTCHandlers(socket, store, (callId, reason) => {
+  const media = registerWebRTCHandlers(socket, store, (callId, reason, failure) => {
     if (!isCurrentCall(callId)) return;
     console.info("Call media failed", { callId });
-    endLocally("failed", { error: reason, mediaRecoveryFailure: reason });
+    endLocally("failed", { error: reason, mediaRecoveryFailure: reason }, failure);
   });
   const recovery = registerSignalingRecovery(
     socket, getCall, update, fail, () => {
