@@ -14,6 +14,7 @@ tests
 !/tests/call-persistence.test.cjs
 !/tests/call-history.test.cjs
 !/tests/call-history-frontend.test.cjs
+!/tests/call-audio.test.cjs
 backend/package-lock.json
 frontend/package-lock.json
 backend/serviceAccountKey.json
