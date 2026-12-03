@@ -8,6 +8,7 @@ import {
   cancelCall,
   endCall,
   simulateIceRestart,
+  simulateMediaFailure,
 } from "@/redux/callActions";
 import { CallState, resetCall } from "@/redux/slices/CallSlice";
 import { toggleMute } from "@/redux/callActions";
@@ -74,6 +75,10 @@ export default function CallTestPanel({ receiverId }: Props) {
   }, []);
 
   const call = useSelector((state: { call: CallState }) => state.call);
+  const canSimulateMediaFailure = call.status === "connected" &&
+    call.mediaConnectionState === "connected" &&
+    (call.iceConnectionState === "connected" || call.iceConnectionState === "completed") &&
+    call.mediaRecoveryStatus === "idle";
 
   const isActive = [
     "initiating",
@@ -305,13 +310,29 @@ export default function CallTestPanel({ receiverId }: Props) {
           Simulate Transport Failure
         </button>
         {process.env.NODE_ENV === "development" && (
-          <button
-            className="p-2 border rounded-full m-2 disabled:opacity-50"
-            disabled={call.status !== "connected" || call.mediaRecoveryStatus !== "idle"}
-            onClick={() => dispatch(simulateIceRestart())}
-          >
-            Trigger ICE Restart
-          </button>
+          <>
+            <button
+              className="p-2 border rounded-full m-2 disabled:opacity-50"
+              disabled={call.status !== "connected" || call.mediaRecoveryStatus !== "idle"}
+              onClick={() => dispatch(simulateIceRestart())}
+            >
+              Trigger ICE Restart
+            </button>
+            <button
+              className="p-2 border rounded-full m-2 disabled:opacity-50"
+              disabled={!canSimulateMediaFailure}
+              onClick={() => dispatch(simulateMediaFailure("terminal"))}
+            >
+              Simulate Terminal Media Failure
+            </button>
+            <button
+              className="p-2 border rounded-full m-2 disabled:opacity-50"
+              disabled={!canSimulateMediaFailure}
+              onClick={() => dispatch(simulateMediaFailure("ice-exhausted"))}
+            >
+              Simulate ICE Recovery Exhaustion
+            </button>
+          </>
         )}
         {process.env.NODE_ENV === "development" && call.callId &&
           (call.status === "connecting" || call.status === "connected") && (

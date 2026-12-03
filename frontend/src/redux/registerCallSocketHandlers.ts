@@ -376,5 +376,6 @@ export const registerCallSocketHandlers = (
     sendInitiation,
     failInitiation,
     simulateIceRestart: media.simulateIceRestart,
+    simulateMediaFailure: media.simulateMediaFailure,
   };
 };

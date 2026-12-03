@@ -35,6 +35,7 @@ function fixture(t, { dynamicIce = false } = {}) {
     getConfiguration() { return this.configuration; },
     setConfiguration(value) { this.configuration = value; this.operations.push("configure"); },
     restartIce() { this.restarts++; this.operations.push("restart"); },
+    close() { this.connectionState = "closed"; this.iceConnectionState = "closed"; },
     operations: [],
     change(value) { this.connectionState = value; this.iceConnectionState = value; this.oniceconnectionstatechange?.(); },
   };
@@ -194,6 +195,40 @@ test("terminal media failure retries on a replacement socket without emitting a 
   assert.equal(f.last("call:end"), undefined);
   assert.equal(f.sent.filter(({ event }) => event === "call:media-failed").length, 2);
   assert.equal(f.clock.size, 0);
+});
+
+test("development media controls require an established call and use the normal failure delivery", async (t) => {
+  const previousEnvironment = process.env.NODE_ENV;
+  t.after(() => {
+    if (previousEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnvironment;
+  });
+  for (const [kind, event] of [
+    ["terminal", "call:media-failed"],
+    ["ice-exhausted", "call:ice-recovery-exhausted"],
+  ]) {
+    await t.test(kind, async (context) => {
+      const f = fixture(context);
+      process.env.NODE_ENV = "development";
+      f.controller.simulateMediaFailure(kind);
+      assert.equal(f.last(event), undefined);
+      await f.establish();
+      process.env.NODE_ENV = "production";
+      f.controller.simulateMediaFailure(kind);
+      assert.equal(f.call.status, "connected");
+      assert.equal(f.last(event), undefined);
+      process.env.NODE_ENV = "development";
+      f.controller.simulateMediaFailure(kind);
+      assert.equal(f.call.status, "failed");
+      assert.deepEqual(f.last(event).data, { callId: "call", generation: 1 });
+      assert.equal(f.last("call:end"), undefined);
+      assert.equal(f.closeCount, 1);
+      f.last(event).ack(new Error("timeout"));
+      await f.clock.advance(1_000);
+      f.ack(event);
+      assert.equal(f.clock.size, 0);
+    });
+  }
 });
 
 function selectedPair(localType) {

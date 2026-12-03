@@ -149,6 +149,9 @@ export const registerWebRTCHandlers = (
     fail(current, "Media recovery deadline expired",
       (current.recovery?.attempts ?? 0) >= MAX_RESTARTS ? "call:ice-recovery-exhausted" : "call:media-failed");
 
+  const failIceRecoveryExhausted = (current: Session) =>
+    fail(current, "ICE restart attempts exhausted", "call:ice-recovery-exhausted");
+
   const beginRecovery = (current: Session, reason: string | null, wait: number, forced = false) => {
     const now = performance.now();
     if (!current.recovery) {
@@ -450,7 +453,7 @@ export const registerWebRTCHandlers = (
     if (current.offer && !current.caller) {
       if (current.offer.generation > (current.exchange?.generation ?? 0)) {
         if ((current.recovery?.attempts ?? 0) >= MAX_RESTARTS) {
-          fail(current, "ICE restart attempts exhausted", "call:ice-recovery-exhausted");
+          failIceRecoveryExhausted(current);
           return;
         }
         await answerOffer(current, current.offer);
@@ -491,7 +494,7 @@ export const registerWebRTCHandlers = (
     }
     if (time < recovery.restartAt || time < recovery.nextAttemptAt) return;
     if (recovery.attempts >= MAX_RESTARTS) {
-      fail(current, "ICE restart attempts exhausted", "call:ice-recovery-exhausted");
+      failIceRecoveryExhausted(current);
     } else if (current.caller) {
       await createOffer(current, !!exchange);
       if (isCurrent(current) && ready() && current.exchange) publish(current, current.exchange);
@@ -655,5 +658,20 @@ export const registerWebRTCHandlers = (
     kick(session);
   };
 
-  return { cleanup, prepareSession, onSignalingReady, simulateIceRestart };
+  const simulateMediaFailure = (kind: "terminal" | "ice-exhausted") => {
+    const current = session;
+    const pc = current?.pc;
+    if (process.env.NODE_ENV !== "development" || !current || !pc || !isCurrent(current) ||
+      getCall().status !== "connected" || !isHealthy(pc) || current.recovery) return;
+
+    if (kind === "ice-exhausted") {
+      failIceRecoveryExhausted(current);
+    } else if (kind === "terminal") {
+      pc.close();
+      // close() does not reliably dispatch a connection state event.
+      observe(current, pc);
+    }
+  };
+
+  return { cleanup, prepareSession, onSignalingReady, simulateIceRestart, simulateMediaFailure };
 };

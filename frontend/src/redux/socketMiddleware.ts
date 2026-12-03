@@ -35,6 +35,7 @@ import {
   cancelCall,
   endCall,
   simulateIceRestart,
+  simulateMediaFailure,
 } from "./callActions";
 import { CallState, resetCall, setCall } from "./slices/CallSlice";
 import { toggleMute } from "./callActions";
@@ -286,6 +287,10 @@ export const socketMiddleware: Middleware =
 
     if (simulateIceRestart.match(action)) {
       callHandlers?.simulateIceRestart();
+      return next(action);
+    }
+    if (simulateMediaFailure.match(action)) {
+      callHandlers?.simulateMediaFailure(action.payload);
       return next(action);
     }
 

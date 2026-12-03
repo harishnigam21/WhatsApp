@@ -12,3 +12,4 @@ export const cancelCall = createAction("call/cancel");
 export const toggleMute = createAction("call/toggleMute");
 export const endCall = createAction("call/end");
 export const simulateIceRestart = createAction("call/simulateIceRestart");
+export const simulateMediaFailure = createAction<"terminal" | "ice-exhausted">("call/simulateMediaFailure");
