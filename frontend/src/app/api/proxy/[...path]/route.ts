@@ -7,11 +7,18 @@ async function handler(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
-  let isIceServers = false;
+  let usesCallCookie = false;
   try {
     const { path } = await params;
-    isIceServers = path.length === 3 && path[0] === "api" &&
-      path[1] === "call" && path[2] === "ice-servers";
+    usesCallCookie = path[0] === "api" && path[1] === "call" &&
+      ((path[2] === "ice-servers" && path.length === 3) ||
+       (path[2] === "history" && (path.length === 3 || path.length === 4)));
+    if (path.some((part) => part === "." || part === "..")) {
+      return Response.json({ message: "Invalid API path" }, {
+        status: 400,
+        headers: usesCallCookie ? { "Cache-Control": "no-store" } : undefined,
+      });
+    }
     const cookieStore = await cookies();
     const accessToken = cookieStore.get("actk")?.value;
 
@@ -27,7 +34,7 @@ async function handler(
     if (!accessToken && !isPublicRoute) {
       return Response.json({ message: "Unauthorized" }, {
         status: 401,
-        headers: isIceServers ? { "Cache-Control": "no-store" } : undefined,
+        headers: usesCallCookie ? { "Cache-Control": "no-store" } : undefined,
       });
     }
 
@@ -38,7 +45,7 @@ async function handler(
 
     const headers = new Headers();
 
-    if (isIceServers && accessToken) {
+    if (usesCallCookie && accessToken) {
       headers.set("Cookie", `actk=${encodeURIComponent(accessToken)}`);
     } else {
       headers.set("Authorization", `Bearer ${accessToken}`);
@@ -58,11 +65,12 @@ async function handler(
           ? await req.arrayBuffer()
           : undefined,
       cache: "no-store",
-      signal: isIceServers ? req.signal : undefined,
+      signal: usesCallCookie ? req.signal : undefined,
+      redirect: usesCallCookie ? "error" : undefined,
     });
 
     const responseHeaders = new Headers();
-    if (isIceServers) responseHeaders.set("Cache-Control", "no-store");
+    if (usesCallCookie) responseHeaders.set("Cache-Control", "no-store");
     const contentTypeRes = response.headers.get("Content-Type");
     if (contentTypeRes) {
       responseHeaders.set("Content-Type", contentTypeRes);
@@ -77,10 +85,10 @@ async function handler(
       headers: responseHeaders,
     });
   } catch (error) {
-    if (!isIceServers) console.log(error);
+    if (!usesCallCookie) console.log(error);
     return Response.json({ message: "Internal server error" }, {
       status: 500,
-      headers: isIceServers ? { "Cache-Control": "no-store" } : undefined,
+      headers: usesCallCookie ? { "Cache-Control": "no-store" } : undefined,
     });
   }
 }

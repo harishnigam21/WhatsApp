@@ -15,19 +15,22 @@ import {
   UserRound,
 } from "lucide-react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useRef } from "react";
+import type { getMainPanels } from "./mainPanels";
 
 export default function SideBar({
   sidebarpop,
   setSidebarPop,
+  mainLayout,
 }: {
   sidebarpop: boolean;
   setSidebarPop: React.Dispatch<React.SetStateAction<boolean>>;
+  mainLayout: ReturnType<typeof getMainPanels>;
 }) {
   const user = useAppSelector((store) => store.user.userInfo);
-  const mainLayout = useAppSelector((store) => store.layout.mainLayout);
   const router = useRouter();
+  const pathname = usePathname();
   const dispatch = useAppDispatch();
   const menuRef = useRef<HTMLDivElement>(null);
   useUnFocus("sidebarbtn", setSidebarPop, menuRef);
@@ -58,19 +61,25 @@ export default function SideBar({
               router.replace("/");
             },
           },
-          { icon: Phone, name: "Calls", onClick: () => {} },
+          { icon: Phone, name: "Calls", onClick: () => {
+            setSidebarPop(false);
+            router.push("/calls");
+          } },
           { icon: ScanSquare, name: "Status", onClick: () => {} },
           { icon: MessageCircleCode, name: "Channels", onClick: () => {} },
           { icon: UserGroup, name: "Communities", onClick: () => {} },
         ].map((item, i) => (
-          <div
+          <button
+            type="button"
             title={item.name}
+            aria-label={item.name}
+            aria-current={item.name === "Calls" && pathname === "/calls" ? "page" : undefined}
             key={`sidebar/up_part/icon/${i}`}
-            className="hover:bg-borderhl/30 active:bg-borderhl/30 rounded-full p-2.5 cursor-pointer transition-all"
+            className="hover:bg-borderhl/30 active:bg-borderhl/30 aria-[current=page]:bg-borderhl/40 rounded-full p-2.5 cursor-pointer transition-all"
             onClick={item.onClick}
           >
             <item.icon className="" size={20} />
-          </div>
+          </button>
         ))}
       </div>
       <hr className="w-8/10 border border-borderhl/40 my-2" />

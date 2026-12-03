@@ -53,6 +53,7 @@ import { useRouter } from "next/navigation";
 import { formatBytes } from "@/utils/formatBytes";
 import RightPartMenu from "./RightPartMenu";
 import CallTestPanel from "../call/CallTestPanel";
+import RightPartPane from "./RightPartPane";
 import { handleDeleteMessage } from "@/services/MessageDelete";
 import ContactInfo from "./ContactInfo";
 import { NextMessages } from "@/services/NextMessages";
@@ -521,8 +522,8 @@ export default function RightPart({
   if (!selectedContact) return;
 
   return (
-    <section
-      className={`${mainLayout.rightpart ? "relative min-w-10 grow flex flex-col bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_10%)]" : "hidden"}`}
+    <RightPartPane
+      visible={mainLayout.rightpart}
       onContextMenu={(e) => {
         e.preventDefault();
         setOptions(true);
@@ -822,7 +823,7 @@ export default function RightPart({
           />
         </article>
       )}
-    </section>
+    </RightPartPane>
   );
 }
 

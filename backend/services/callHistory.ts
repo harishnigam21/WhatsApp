@@ -5,7 +5,7 @@ import User from "../models/User";
 export const historyFields =
   "callId callerId receiverId type status initiatedAt answeredAt connectedAt endedAt durationSeconds endReason endedBy";
 
-type HistoryRecord = Pick<InferSchemaType<typeof CallRecord.schema>,
+type HistoryRecord = { _id: Types.ObjectId } & Pick<InferSchemaType<typeof CallRecord.schema>,
   "callId" | "callerId" | "receiverId" | "type" | "status" | "initiatedAt" |
   "answeredAt" | "connectedAt" | "endedAt" | "durationSeconds" | "endReason" | "endedBy">;
 
@@ -28,6 +28,7 @@ export const serializeCallHistory = (
 ) => {
   const otherId = otherParticipantId(record, userId).toString();
   return {
+    _id: record._id.toString(),
     callId: record.callId,
     otherParticipant: profiles.get(otherId) ?? { _id: otherId, name: null, pic: null },
     direction: record.callerId.toString() === userId ? "outgoing" : "incoming",

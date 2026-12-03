@@ -7,82 +7,32 @@ import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import WhatsAppLoading from "../loader/WhatsAppLoading";
 import { setRightPartActive } from "@/redux/slices/ChatSlice";
 import CallTestPanel from "../call/CallTestPanel";
+import { usePathname } from "next/navigation";
+import { getMainPanels } from "./mainPanels";
 export default function MainLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const dispatch = useAppDispatch();
+  const showCalls = usePathname() === "/calls";
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);
   const hasCall = useAppSelector((store) =>
     ["initiating", "ringing", "connecting", "connected"].includes(store.call.status),
   );
-  const { mainLayout, inviteTemplate } = useAppSelector((store) => store.layout);
+  const inviteTemplate = useAppSelector((store) => store.layout.inviteTemplate);
   const { selectedContact, selectedContactLoading, rightPartActive } =
     useAppSelector((store) => store.chat);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
+  const conversationActive = rightPartActive || selectedContactLoading;
+  const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
   useEffect(() => {
-    let layout;
-    if (swidth >= 1080) {
-      layout = {
-        rightpart: true,
-        sidebar: true,
-        leftpart: true,
-      };
-    } else if (swidth >= 768) {
-      layout = {
-        rightpart: true,
-        sidebar: false,
-        leftpart: true,
-      };
-    } else if (swidth >= 420) {
-      layout = rightPartActive
-        ? { rightpart: true, sidebar: false, leftpart: false }
-        : { rightpart: false, sidebar: true, leftpart: true };
-    } else {
-      layout = rightPartActive
-        ? { rightpart: true, sidebar: false, leftpart: false }
-        : { rightpart: false, sidebar: false, leftpart: true };
-    }
-
-    dispatch(updateMainLayout(layout));
-  }, [swidth, dispatch]);
-  useEffect(() => {
-    if (swidth <= 768) {
-      if (rightPartActive) {
-        dispatch(
-          updateMainLayout({
-            sidebar: false,
-            leftpart: false,
-            rightpart: true,
-          }),
-        );
-      } else {
-        dispatch(
-          updateMainLayout({
-            sidebar: false,
-            leftpart: true,
-            rightpart: false,
-          }),
-        );
-      }
-    }
-  }, [rightPartActive]);
-  useEffect(() => {
-    if (selectedContactLoading && swidth <= 768) {
-      dispatch(
-        updateMainLayout({
-          sidebar: false,
-          leftpart: false,
-          rightpart: true,
-        }),
-      );
-    }
-  }, [selectedContactLoading]);
+    dispatch(updateMainLayout(getMainPanels(swidth, showCalls, conversationActive)));
+  }, [conversationActive, dispatch, showCalls, swidth]);
   useEffect(() => {
     setSidebarPop(false);
-  }, [swidth]);
+  }, [showCalls, swidth]);
   useEffect(() => {
     if (selectedContact) {
       dispatch(setRightPartActive(true));
@@ -92,16 +42,16 @@ export default function MainLayout({
   }, [selectedContact]);
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
-    <section className="relative w-full h-full grow flex overflow-hidden">
-      {hasCall && (!selectedContact || !mainLayout.rightpart || inviteTemplate) && (
+    <section className={`relative w-full flex overflow-hidden ${showCalls ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
+      {hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
         <CallTestPanel />
       )}
       {/* sidebar */}
-      <SideBar sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} />
+      <SideBar sidebarpop={sidebarpop && mainLayout.leftpart} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
       {/* participant and contact list */}
-      <LeftPart sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} />
+      <LeftPart sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
       {/* chat Area */}
-      {children}
+      <div className={mainLayout.rightpart ? "contents" : "hidden"}>{children}</div>
     </section>
   );
 }

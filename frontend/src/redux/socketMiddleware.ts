@@ -44,6 +44,8 @@ import { webRTCService } from "@/services/webrtc/WebRTCService";
 import { getMediaErrorMessage } from "@/utils/getMediaErrorMessage";
 import { createAcceptanceCredential } from "@/services/calling/CallRecoveryService";
 import { iceConfigurationService } from "@/services/webrtc/IceConfigurationService";
+import { historyDeleted, historySocketConnected, historyUpdated } from "./slices/CallHistorySlice";
+import { isHistoryCallId, isHistoryItem } from "@/services/calling/callHistoryApi";
 
 export let socket: Socket | null = null;
 let callHandlers: ReturnType<typeof registerCallSocketHandlers> | undefined;
@@ -81,8 +83,19 @@ export const socketMiddleware: Middleware =
           reconnectionDelayMax: 5000,
         });
         callHandlers = registerCallSocketHandlers(socket, store, userId);
+        const boundSocket = socket;
+        let connectedBefore = false;
+        const isHistoryBinding = () => socket === boundSocket && socketUserId === userId;
+        socket.on("call:history-updated", (item: unknown) => {
+          if (isHistoryBinding() && isHistoryItem(item)) store.dispatch(historyUpdated(item));
+        });
+        socket.on("call:history-deleted", (event?: { callId?: unknown }) => {
+          if (isHistoryBinding() && isHistoryCallId(event?.callId)) store.dispatch(historyDeleted(event.callId));
+        });
         socket.on("connect", () => {
           store.dispatch(setConnectionStatus(true));
+          if (isHistoryBinding()) store.dispatch(historySocketConnected(connectedBefore));
+          connectedBefore = true;
         });
         socket.on(
           "newMessage",

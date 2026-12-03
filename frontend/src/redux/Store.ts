@@ -5,6 +5,7 @@ import SocketSlice from "./slices/SocketSlice";
 import ChatSlice from "./slices/ChatSlice";
 import LayoutSlice from "./slices/LayoutSlice";
 import callSlice from "./slices/CallSlice";
+import callHistorySlice from "./slices/CallHistorySlice";
 import { socketMiddleware } from "./socketMiddleware";
 import { TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
 import { listenerMiddleware } from "./listenerMiddleware";
@@ -17,6 +18,7 @@ export const store = configureStore({
     chat: ChatSlice,
     layout: LayoutSlice,
     call: callSlice,
+    callHistory: callHistorySlice,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware()

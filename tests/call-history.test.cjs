@@ -147,7 +147,7 @@ test("call history HTTP authenticates, scopes, filters, paginates and soft-delet
   const active = f.add({ status: "connected" });
   const hidden = f.add({ deletedFor: [alice] });
   const privateCall = f.add({ callerId: unrelated, receiverId: bob });
-  const visible = await request();
+  const visible = await request("?limit=20");
   assert.equal(visible.code, 200);
   assert.equal(f.queryLimits.at(-1), 21);
   assert.equal(f.profileLookup.mock.callCount(), 1);
@@ -171,7 +171,7 @@ test("call history HTTP authenticates, scopes, filters, paginates and soft-delet
   assert.equal(second.hasMore, false);
   assert.equal(second.nextCursor, null);
   for (let index = 0; index < 54; index++) f.add();
-  assert.equal((await request()).data.length, 20);
+  assert.equal((await request("?limit=20")).data.length, 20);
   assert.equal((await request("?limit=50")).data.length, 50);
   assert.equal(f.queryLimits.at(-1), 51);
 

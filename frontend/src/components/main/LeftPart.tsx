@@ -1,6 +1,6 @@
 "use client";
 
-import { useAppSelector } from "@/redux/Store";
+import type { getMainPanels } from "./mainPanels";
 import React, { useEffect, useState } from "react";
 import ActiveContact from "./ActiveContact";
 import Contact from "./Contact";
@@ -9,13 +9,14 @@ import { usePathname } from "next/navigation";
 export default function LeftPart({
   sidebarpop,
   setSidebarPop,
+  mainLayout,
 }: {
   sidebarpop: boolean;
   setSidebarPop: React.Dispatch<React.SetStateAction<boolean>>;
+  mainLayout: ReturnType<typeof getMainPanels>;
 }) {
   const [searchFocus, setSearcFocus] = useState<boolean>(false);
   const [showContact, setShowContact] = useState<boolean>(false);
-  const mainLayout = useAppSelector((store) => store.layout.mainLayout);
   const [options, setOptions] = useState<boolean>(false);
   const pathname = usePathname();
 
