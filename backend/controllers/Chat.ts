@@ -8,6 +8,8 @@ import mongoose from "mongoose";
 import redisConnect from "../config/redis_connect";
 import Contacts from "../models/Contacts";
 import Conversation from "../models/Conversation";
+import ChatTimer from "../models/ChatTimer";
+import { chatTimerKey, visibleAt } from "../socket/services/messageExpiry";
 import { parseChatPage, encodeChatCursor } from "./chatPagination";
 
 const libraryViews = new Set(["media", "links", "docs", "starred", "pinned", "search"]);
@@ -60,6 +62,8 @@ export const getChat = async (req: AuthRequest, res: Response) => {
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
     const targetId = new mongoose.Types.ObjectId(user._id);
+    const timer = cursor || view ? null : ChatTimer.findById(chatTimerKey(String(currentUserId), String(targetId)))
+      .select("seconds updatedAt").lean();
     const savedContact = cursor || view ? null : Contacts.findOne({
       userId: currentUserId,
       fullPhone: user.fullPhone,
@@ -67,10 +71,11 @@ export const getChat = async (req: AuthRequest, res: Response) => {
     const messagePage = Message.aggregate([
       {
         $match: {
-          ...(cursor && (cursor.id ? { $and: [{ $or: [
+          $and: [visibleAt(), ...(cursor?.id ? [{ $or: [
             { createdAt: { $lt: cursor.date } },
             { createdAt: cursor.date, _id: { $lt: cursor.id } },
-          ] }] } : { createdAt: { $lte: cursor.date } })),
+          ] }] : [])],
+          ...(cursor && !cursor.id && { createdAt: { $lte: cursor.date } }),
           deletedForEveryone: false,
           inTrash: { $nin: [currentUserId] },
           ...(view && { deletedFor: { $ne: currentUserId } }),
@@ -106,6 +111,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
                 deletedForEveryone: { $ne: true },
                 deletedFor: { $ne: currentUserId },
                 inTrash: { $ne: currentUserId },
+                $and: [visibleAt()],
                 $or: [
                   { sender_id: currentUserId, receiver_id: targetId },
                   { sender_id: targetId, receiver_id: currentUserId },
@@ -117,6 +123,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
                 _id: 0,
                 senderId: "$sender_id",
                 content: { $ifNull: ["$content", null] },
+                expiresAt: 1,
                 hasAttachments: { $gt: [{ $size: { $ifNull: ["$attachments", []] } }, 0] },
               },
             },
@@ -137,6 +144,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           receiver_id: 1,
           seen: 1,
           createdAt: 1,
+          expiresAt: 1,
           forwarded: 1,
           reactions: { $cond: ["$isDeletedForMe", [], { $ifNull: ["$reactions", []] }] },
           reactionRevision: { $ifNull: ["$reactionRevision", 0] },
@@ -174,7 +182,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
         },
       },
     ]);
-    const [isInContact, messages] = await Promise.all([savedContact, messagePage]);
+    const [isInContact, messages, disappearing] = await Promise.all([savedContact, messagePage, timer]);
     const isInviter = !cursor && !view && !isInContact && await Conversation.exists({
       participants: [currentUserId, targetId].sort((a, b) => String(a).localeCompare(String(b))),
       invitedBy: targetId,
@@ -198,6 +206,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           messages,
           next: nextCursor,
           status,
+          disappearing: disappearing ? { seconds: disappearing.seconds, updatedAt: disappearing.updatedAt } : undefined,
         };
     return res.status(200).json(data);
   } catch (error) {

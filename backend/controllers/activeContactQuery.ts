@@ -3,6 +3,7 @@ import Contacts from "../models/Contacts.js";
 import Conversation from "../models/Conversation.js";
 import Message, { type IMessage } from "../models/Message.js";
 import User from "../models/User.js";
+import { visibleAt } from "../socket/services/messageExpiry.js";
 
 interface ChatListRow {
   contact?: {
@@ -27,7 +28,7 @@ export function findChatListRows(userId: Types.ObjectId) {
       $project: {
         contactIds: { $setDifference: ["$participants", [userId]] },
         lastMessageId: `$lastMessage.${userId}`,
-        unread: { $size: { $ifNull: [`$unreadCounts.${userId}`, []] } },
+        unreadIds: { $ifNull: [`$unreadCounts.${userId}`, []] },
         updatedAt: 1,
         invitedBy: 1,
       },
@@ -56,13 +57,22 @@ export function findChatListRows(userId: Types.ObjectId) {
         from: Message.collection.name,
         localField: "lastMessageId",
         foreignField: "_id",
-        pipeline: [{
+        pipeline: [{ $match: visibleAt() }, {
           $project: {
             sender_id: 1, receiver_id: 1, content: 1, seen: 1, attachments: 1,
-            inTrash: 1, deletedForEveryone: 1, deletedFor: 1, createdAt: 1,
+            inTrash: 1, deletedForEveryone: 1, deletedFor: 1, createdAt: 1, expiresAt: 1,
           },
         }],
         as: "lastMessages",
+      },
+    },
+    {
+      $lookup: {
+        from: Message.collection.name,
+        localField: "unreadIds",
+        foreignField: "_id",
+        pipeline: [{ $match: visibleAt() }, { $count: "count" }],
+        as: "unreadMessages",
       },
     },
     {
@@ -70,7 +80,7 @@ export function findChatListRows(userId: Types.ObjectId) {
         contact: 1,
         savedContact: { $arrayElemAt: ["$savedContacts", 0] },
         lastMessage: { $arrayElemAt: ["$lastMessages", 0] },
-        unread: 1,
+        unread: { $ifNull: [{ $arrayElemAt: ["$unreadMessages.count", 0] }, 0] },
         updatedAt: 1,
         invitedBy: 1,
       },

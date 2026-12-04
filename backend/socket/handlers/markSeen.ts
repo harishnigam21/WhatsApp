@@ -3,6 +3,7 @@ import { userSocketIds } from "../services/userSocketIds";
 import Message from "../../models/Message";
 import Conversation from "../../models/Conversation";
 import mongoose from "mongoose";
+import { visibleAt } from "../services/messageExpiry";
 
 export function markSeen(io: Server, socket: Socket) {
   const authenticatedUserId = socket.data.userId as string | undefined;
@@ -23,6 +24,7 @@ export function markSeen(io: Server, socket: Socket) {
             _id: msg_id,
             sender_id,
             receiver_id,
+            ...visibleAt(),
           },
           { $set: { seen: "seen" } },
           { returnDocument: "after" },

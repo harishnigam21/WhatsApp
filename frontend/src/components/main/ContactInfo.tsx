@@ -4,8 +4,8 @@ import { useChatSettings } from "@/hooks/useChatSettings";
 import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
 import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { requestChatSync, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
-import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Pin, Search, Shield, Star, Trash, X } from "lucide-react";
+import { requestChatSync, updateChatTimer, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
+import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, ClockFading, Download, Flag, Heart, Palette, Pen, Pin, Search, Shield, Star, Trash, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
@@ -13,8 +13,9 @@ import { MdPermMedia } from "react-icons/md";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import ContactMessageLibrary, { type LibraryView } from "./ContactMessageLibrary";
 
-type View = "summary" | "edit" | "theme" | "list" | "delete" | "block" | "report" | LibraryView;
-export type ContactInfoView = "summary" | "search" | "theme" | "list";
+type View = "summary" | "edit" | "theme" | "list" | "timer" | "delete" | "block" | "report" | LibraryView;
+export type ContactInfoView = "summary" | "search" | "theme" | "list" | "timer";
+const timers = [[0, "Off"], [86_400, "24 hours"], [604_800, "7 days"], [7_776_000, "90 days"]] as const;
 
 const fieldStyle = "mt-2 w-full rounded-xl border border-borderhl/40 bg-bgpri px-3 py-2.5 text-txpri outline-none focus:border-pri/70";
 const primaryButton = "rounded-xl bg-pri px-4 py-2.5 text-sm font-semibold text-on-pri transition-colors hover:bg-pri/85";
@@ -94,6 +95,8 @@ function ContactInfoContent({ contact, close, initialView }: {
   const [savingWallpaper, setSavingWallpaper] = useState(false);
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const timerRequest = useApi<{ seconds: number; updatedAt: string }>();
+  const currentTimer = contact.disappearing?.seconds ?? 0;
   const settings = useChatSettings(contact._id, contact.name);
   const actions = useApi();
   const api = `api/chat/${contact._id}`;
@@ -160,7 +163,7 @@ function ContactInfoContent({ contact, close, initialView }: {
     summary: "Contact info", edit: "Edit contact", theme: "Chat theme", list: "Chat list",
     delete: "Delete chat", media: "Media, links and docs", links: "Media, links and docs",
     block: preference?.blocked ? "Unblock contact" : "Block contact", report: "Report contact",
-    docs: "Media, links and docs", starred: "Starred messages", pinned: "Pinned messages", search: "Search messages",
+    docs: "Media, links and docs", starred: "Starred messages", pinned: "Pinned messages", search: "Search messages", timer: "Disappearing messages",
   };
 
   return (
@@ -200,6 +203,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             <Row icon={<Bell size={19} />} checked={preference?.muted ?? false} disabled={settings.savingPreference} onClick={() => void savePreference({ muted: !preference?.muted })}>Mute notifications</Row>
             <Row icon={<Shield size={19} />} detail={preference?.restricted ? "In Restricted" : "Off"} disabled={settings.savingPreference} onClick={() => void savePreference({ restricted: !preference?.restricted })}>{preference?.restricted ? "Unrestrict chat" : "Restrict chat"}</Row>
             <Row icon={<Palette size={19} />} onClick={() => changeView("theme")}>Chat theme</Row>
+            <Row icon={<ClockFading size={19} />} detail={timers.find(([seconds]) => seconds === currentTimer)?.[1]} onClick={() => changeView("timer")}>Disappearing messages</Row>
             <Row icon={<Heart size={19} />} disabled={settings.savingPreference} onClick={() => void savePreference({ favorite: !preference?.favorite })}>{preference?.favorite ? "Remove from favorites" : "Add to favorites"}</Row>
             <Row icon={<BookCopy size={19} />} detail={preference?.list || undefined} onClick={() => { setInput(preference?.list ?? ""); changeView("list"); }}>Chat list</Row>
           </SettingsGroup>
@@ -267,6 +271,27 @@ function ContactInfoContent({ contact, close, initialView }: {
             <p className="text-xs text-txsec">Your photo is saved for this chat in this browser.</p>
             {wallpaper.image && <button type="button" disabled={settings.savingPreference || savingWallpaper} onClick={() => void updateWallpaper(null)} className="rounded-lg px-2 py-1 text-sm text-danger hover:bg-borderhl/25">Remove photo</button>}
           </section>
+        </div>
+      )}
+      {view === "timer" && (
+        <div className="space-y-3 p-4">
+          <p className="text-sm text-txsec">The timer applies to new messages for both people in this chat.</p>
+          <SettingsGroup title="Message timer">
+            {timers.map(([seconds, label]) => (
+              <button key={seconds} type="button" aria-pressed={currentTimer === seconds}
+                disabled={timerRequest.loading || preference?.blocked}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-borderhl/20 disabled:opacity-60"
+                onClick={async () => {
+                  if (seconds === currentTimer) return;
+                  setFeedback("");
+                  const response = await timerRequest.sendRequest(`${api}/timer`, "PATCH", { seconds });
+                  if (response.success && response.data) dispatch(updateChatTimer({ contactId: contact._id, ...response.data }));
+                  else setFeedback("Couldn't update the disappearing message timer.");
+                }}>
+                {label}{currentTimer === seconds && <Check size={16} className="text-pri" aria-hidden />}
+              </button>
+            ))}
+          </SettingsGroup>
         </div>
       )}
       {view === "delete" && (

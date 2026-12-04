@@ -13,6 +13,7 @@ import { isChatBlocked } from "../services/chatBlocking";
 import { replySourceFilter } from "../services/replySourceFilter";
 import { onOnlineChangeStatus } from "../services/onOnlineChangeStatus";
 import { uploadIdPattern, uploadKey, uploadLifetime, uploadRecordExpiry, uploadResourceTypes, uploadTag } from "../services/attachmentUploads";
+import { messageExpiry, visibleAt } from "../services/messageExpiry";
 
 const objectId = /^[a-f0-9]{24}$/i;
 const maxFiles = 30;
@@ -28,12 +29,12 @@ type VerifiedFile = FilePayload & { url: string; thumbnail: string | null; forma
 
 const uploadFolder = (owner: string, recipient: string) => `${process.env.ROOT}/messages/${owner}/${recipient}/attachments`;
 
-function attachmentMessage(message: Pick<IMessage, "content" | "seen" | "createdAt" | "replyToId"> & {
+function attachmentMessage(message: Pick<IMessage, "content" | "seen" | "createdAt" | "replyToId" | "expiresAt"> & {
   _id: mongoose.Types.ObjectId; attachments: unknown[];
 }, owner: string, recipient: string) {
   return {
     _id: String(message._id), sender_id: owner, receiver_id: recipient,
-    content: message.content, seen: message.seen, createdAt: message.createdAt,
+    content: message.content, seen: message.seen, createdAt: message.createdAt, expiresAt: message.expiresAt,
     attachments: message.attachments, starred: false,
     ...(message.replyToId && { replyToId: String(message.replyToId) }),
   };
@@ -102,7 +103,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
       }
       const { recipient } = upload;
       const readMessage = (id: mongoose.Types.ObjectId | null | undefined) => id ? Message.findOne({ _id: id, sender_id: owner,
-        deletedForEveryone: { $ne: true }, deletedFor: { $ne: owner }, inTrash: { $ne: owner } }).lean() : null;
+        deletedForEveryone: { $ne: true }, deletedFor: { $ne: owner }, inTrash: { $ne: owner }, ...visibleAt() }).lean() : null;
       if (upload.status === "sent") {
         const existing = await readMessage(upload.messageId);
         return respond(null, { success: true, messageData: existing ? attachmentMessage(existing, owner, recipient) : undefined });
@@ -160,6 +161,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
         const [created] = await Message.create([{
           _id: messageId, sender_id: owner, receiver_id: recipient, attachments,
           content: content?.trim() || null, replyToId, seen,
+          expiresAt: await messageExpiry(owner, recipient, session),
         }], { session });
         const participants = [owner, recipient].sort().map((id) => new mongoose.Types.ObjectId(id));
         await Conversation.updateOne({ participants }, {

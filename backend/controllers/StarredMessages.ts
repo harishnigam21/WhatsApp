@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { visibleAt } from "../socket/services/messageExpiry";
 import { Types } from "mongoose";
 import Contacts from "../models/Contacts";
 import Message from "../models/Message";
@@ -31,10 +32,11 @@ export async function getStarredMessages(req: AuthRequest, res: Response) {
           deletedFor: { $ne: owner },
           deletedForEveryone: { $ne: true },
           inTrash: { $ne: owner },
-          ...(cursor && (cursor.id ? { $and: [{ $or: [
+          $and: [...(cursor?.id ? [{ $or: [
             { createdAt: { $lt: cursor.date } },
             { createdAt: cursor.date, _id: { $lt: cursor.id } },
-          ] }] } : { createdAt: { $lte: cursor.date } })),
+          ] }] : []), visibleAt()],
+          ...(cursor && !cursor.id && { createdAt: { $lte: cursor.date } }),
         },
       },
       { $sort: { createdAt: -1, _id: -1 } },
@@ -69,6 +71,7 @@ export async function getStarredMessages(req: AuthRequest, res: Response) {
           contactId: 1,
           fromYou: 1,
           createdAt: 1,
+          expiresAt: 1,
           content: 1,
           chatName: {
             $cond: [

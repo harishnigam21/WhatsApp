@@ -15,6 +15,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ClockFading,
   LoaderCircle,
   Pin,
   Star,
@@ -273,6 +274,7 @@ const MessageBody = ({
         )}
         {attachment && attachmentLength > 0 && (
           <AttachmentGrid
+            ephemeral={Boolean(item.expiresAt)}
             attachment={attachment}
             attachmentLength={attachmentLength}
             sectionWidth={sectionWidth}
@@ -284,6 +286,9 @@ const MessageBody = ({
         <div className="flex flex-nowrap w-full py-0.5 px-1.5 mt-1">
           {text && <p className={`min-w-0 wrap-break-word whitespace-pre-wrap pb-1 text-xs sm:text-sm md:text-base ${deleted ? "text-txsec" : ""}`}>{text}</p>}
           <div className="ml-2 -mb-0.5 flex flex-nowrap grow justify-end items-end whitespace-nowrap">
+            {!deleted && item.expiresAt && <span className="mr-1 pb-0.5 text-txsec" title={`Disappears ${new Date(item.expiresAt).toLocaleString()}`}>
+              <ClockFading size={11} aria-hidden /><span className="sr-only">Disappearing message</span>
+            </span>}
             {!deleted && item.pinned && <span className="mr-1 flex pb-0.5 text-pri" title="Pinned for you"><Pin size={11} aria-hidden /><span className="sr-only">Pinned for you</span></span>}
             <small className="text-txsec text-[10px] mr-1">
               {formatTimeToAmPm(item.createdAt)}

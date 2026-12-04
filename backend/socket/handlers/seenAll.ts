@@ -3,6 +3,7 @@ import { userSocketIds } from "../services/userSocketIds";
 import Message from "../../models/Message";
 import Conversation from "../../models/Conversation";
 import mongoose from "mongoose";
+import { visibleAt } from "../services/messageExpiry";
 
 export function seenAll(io: Server, socket: Socket) {
   const authenticatedUserId = socket.data.userId as string | undefined;
@@ -41,6 +42,7 @@ export function seenAll(io: Server, socket: Socket) {
             _id: { $in: unreadIds },
             sender_id: contactId,
             receiver_id,
+            $and: [visibleAt()],
             $or: [
               { createdAt: { $lt: boundary.createdAt } },
               { createdAt: boundary.createdAt, _id: { $lte: boundary._id } },
@@ -61,6 +63,7 @@ export function seenAll(io: Server, socket: Socket) {
               sender_id: contactId,
               receiver_id,
               seen: { $ne: "seen" },
+              ...visibleAt(),
             },
             {
               $set: { seen: "seen" },

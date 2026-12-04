@@ -7,6 +7,7 @@ import { messageSenderProfile } from "../services/messageSenderProfile";
 import { userSocketIds } from "../services/userSocketIds";
 import { syncSentMessage } from "../services/syncSentMessage";
 import { replySourceFilter } from "../services/replySourceFilter";
+import { messageExpiry } from "../services/messageExpiry";
 
 export function sendMessage(io: Server, socket: Socket, isBlocked?: (sender: string, recipient: string) => Promise<boolean>) {
   const sender = socket.data.userId as string;
@@ -48,6 +49,7 @@ export function sendMessage(io: Server, socket: Socket, isBlocked?: (sender: str
             }
             const [saved] = await Message.create([{
               sender_id: sender, receiver_id: receiver, content, clientMessageId,
+              expiresAt: await messageExpiry(sender, receiver, session),
               ...(replyToId && { replyToId }),
               seen: sender === receiver ? "seen" : peerDevices?.size ? "semiseen" : "unseen",
             }], { session });
@@ -76,6 +78,10 @@ export function sendMessage(io: Server, socket: Socket, isBlocked?: (sender: str
         reply?.({ sendMessage: { success: false, message: "The message you replied to is no longer available" } });
         return;
       }
+      if (message.expiresAt && message.expiresAt <= new Date()) {
+        reply?.({ sendMessage: { success: false, message: "This message has expired" } });
+        return;
+      }
       if (String(message.receiver_id) !== receiver || message.content !== content ||
         (message.replyToId?.toString()) !== replyToId) {
         reply?.({ sendMessage: { success: false, message: "Message ID already used" } });
@@ -84,6 +90,7 @@ export function sendMessage(io: Server, socket: Socket, isBlocked?: (sender: str
       const messageData = {
         _id: message._id, sender_id: sender, receiver_id: receiver,
         content: message.content, seen: message.seen, createdAt: message.createdAt,
+        expiresAt: message.expiresAt,
         ...(message.replyToId && { replyToId: message.replyToId.toString() }),
       };
       reply?.({ sendMessage: { success: true, messageData } });

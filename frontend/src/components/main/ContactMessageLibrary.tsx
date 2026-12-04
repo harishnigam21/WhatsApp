@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import useApi from "@/hooks/useApi";
 import type { MessageType } from "@/redux/slices/ChatSlice";
+import { useVisibleMessages } from "@/hooks/useMessageExpiry";
 
 export type LibraryView = "media" | "links" | "docs" | "starred" | "pinned" | "search";
 type MessagePage = { messages: MessageType[]; next: string | null };
@@ -38,6 +39,7 @@ function AttachmentLinks({ message, view }: { message: MessageType; view: Librar
 function MessageResults({ contactId, view, query }: { contactId: string; view: LibraryView; query: string }) {
   const { sendRequest, loading } = useApi<MessagePage>();
   const [messages, setMessages] = useState<MessageType[]>([]);
+  const visible = useVisibleMessages(messages);
   const [next, setNext] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -62,7 +64,7 @@ function MessageResults({ contactId, view, query }: { contactId: string; view: L
 
   return (
     <div className="space-y-2" aria-busy={loading}>
-      {messages.map((message) => (
+      {visible.map((message) => (
         <article key={message._id} className="space-y-2 rounded-2xl border border-borderhl/40 bg-bgsec p-3">
           <time className="text-xs text-txsec">{new Date(message.createdAt).toLocaleString()}</time>
           {view === "links" ? [...new Set(message.content?.match(/https?:\/\/[^\s<>]+/gi) ?? [])].map((link) => {
@@ -76,7 +78,7 @@ function MessageResults({ contactId, view, query }: { contactId: string; view: L
           )}
         </article>
       ))}
-      {loaded && messages.length === 0 && <p className="p-3 text-sm text-txpri/70">No matching messages.</p>}
+      {loaded && visible.length === 0 && <p className="p-3 text-sm text-txpri/70">No matching messages.</p>}
       {loading && <p role="status" className="text-sm">Loading messages…</p>}
       {error && <button type="button" onClick={() => setRetry((value) => value + 1)} className="text-sm text-pri">Couldn’t load messages. Retry</button>}
       {!loading && !error && next && <button type="button" onClick={() => setCursor(next)} className="text-sm text-pri">Load older results</button>}

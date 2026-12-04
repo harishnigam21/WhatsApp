@@ -17,8 +17,9 @@ export interface MessageType {
   receiver_id: string;
   sender_id: string;
   content: string | null;
+  expiresAt?: string;
   replyToId?: string;
-  replyPreview?: { senderId: string; content: string | null; hasAttachments: boolean };
+  replyPreview?: { senderId: string; content: string | null; hasAttachments: boolean; expiresAt?: string };
   forwarded?: boolean;
   pinned?: boolean;
   reactions?: { userId: string; emoji: string }[];
@@ -71,6 +72,7 @@ export interface selectedContactType {
   messages: MessageType[];
   next: string;
   status: boolean;
+  disappearing?: { seconds: number; updatedAt?: string };
 }
 interface initialStateType {
   selectedContact: selectedContactType | null;
@@ -125,7 +127,39 @@ const ChatSlice = createSlice({
       state.sync = { version: state.sync.version + 1, contactId: action.payload };
     },
     setSelectedContact: (state, action: PayloadAction<selectedContactType>) => {
-      state.selectedContact = action.payload;
+      const previous = state.selectedContact?._id === action.payload._id ? state.selectedContact.disappearing : undefined;
+      state.selectedContact = previous?.updatedAt && previous.updatedAt > (action.payload.disappearing?.updatedAt ?? "")
+        ? { ...action.payload, disappearing: previous } : action.payload;
+    },
+    updateChatTimer: (state, { payload }: PayloadAction<{ contactId: string; seconds: number; updatedAt: string }>) => {
+      const contact = state.selectedContact;
+      if (contact?._id === payload.contactId && (contact.disappearing?.updatedAt ?? "") <= payload.updatedAt) {
+        contact.disappearing = { seconds: payload.seconds, updatedAt: payload.updatedAt };
+      }
+    },
+    pruneExpiredMessages: (state, { payload }: PayloadAction<{ now: number; id?: string }>) => {
+      const expired = (value?: string) => Boolean(value && Date.parse(value) <= payload.now);
+      const removed = new Set<string>(payload.id ? [payload.id] : []);
+      const chat = state.selectedContact;
+      if (chat) {
+        for (const message of chat.messages) if (expired(message.expiresAt)) removed.add(message._id);
+        if (removed.size) {
+          chat.messages = chat.messages.filter(({ _id }) => !removed.has(_id));
+          state.selectionFor = state.selectionFor.filter((id) => !removed.has(id));
+        }
+        for (const message of chat.messages) {
+          if ((message.replyToId && removed.has(message.replyToId)) || expired(message.replyPreview?.expiresAt)) {
+            message.replyPreview = undefined;
+          }
+        }
+      }
+      for (const contact of state.activeContacts) {
+        const last = contact.lastMessage;
+        if (removed.has(last._id) || expired(last.expiresAt)) {
+          const previous = chat?._id === contact._id ? chat.messages.at(-1) : undefined;
+          contact.lastMessage = previous ?? { ...last, content: "", attachments: [], deletedFor: true, expiresAt: undefined };
+        }
+      }
     },
     setSelectedContactLoading: (state, action: PayloadAction<boolean>) => {
       state.selectedContactLoading = action.payload;
@@ -566,6 +600,8 @@ export const {
   updateChatPreference,
   requestChatSync,
   setSelectedContact,
+  updateChatTimer,
+  pruneExpiredMessages,
   setSelectedContactLoading,
   clearSelectedContact,
   setContact,

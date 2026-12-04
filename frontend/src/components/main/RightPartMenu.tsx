@@ -78,7 +78,7 @@ export default function RightPartMenu({
             setOptions(false);
           },
         },
-        { name: "Disappearing messages", icon: ClockFading, disabled: true },
+        { name: "Disappearing messages", icon: ClockFading, onclick: () => open("timer") },
         { name: "Chat theme", icon: Palette, onclick: () => open("theme") },
         { name: preference?.archived ? "Unarchive chat" : "Archive chat", icon: preference?.archived ? ArchiveRestore : Archive, onclick: toggleArchive, disabled: settings.savingPreference },
         { name: preference?.favorite ? "Remove from favorites" : "Add to favorites", icon: Heart, onclick: toggleFavorite, disabled: settings.savingPreference },

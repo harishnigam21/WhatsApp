@@ -48,6 +48,7 @@ test("server installs listeners before reconciliation and fences offline writes 
     "./socket/handlers/markSeen": { markSeen: register("seen") },
     "./socket/handlers/fileUpload": { registerFileUploadHandlers: register("upload") },
     "./socket/services/attachmentUploads": { cleanAttachmentUploads: async () => {} },
+    "./socket/services/expireMessages": { expireMessages: async () => {} },
   };
   bypass.express.json = () => () => {};
   for (const route of ["Auth", "Message", "Users", "Chat", "Contact", "Call"]) bypass["./routes/" + route] = () => {};

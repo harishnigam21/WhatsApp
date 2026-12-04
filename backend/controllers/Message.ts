@@ -6,6 +6,7 @@ import mongoose, { AnyBulkWriteOperation } from "mongoose";
 import { io, userSocketIds } from "../server";
 import Conversation from "../models/Conversation";
 import { isChatBlocked } from "../socket/services/chatBlocking";
+import { messageExpiry, visibleAt } from "../socket/services/messageExpiry";
 
 function notifyMessageStar(userId: string, id: string, starred: boolean) {
   const devices = userSocketIds.get(userId);
@@ -26,6 +27,7 @@ export async function setMessageStars(req: AuthRequest, res: Response) {
       deletedForEveryone: { $ne: true },
       deletedFor: { $ne: owner },
       inTrash: { $ne: owner },
+      $and: [visibleAt()],
     };
     const updatedIds = await mongoose.connection.transaction(async (session) => {
       const messages = await Message.find(filter).select("_id").session(session).lean();
@@ -51,6 +53,7 @@ export const sendMsg = async (req: AuthRequest, res: Response) => {
       sender_id: req.user?._id,
       receiver_id,
       content,
+      expiresAt: await messageExpiry(String(req.user!._id), receiver_id),
     });
     return res.status(201).json({
       _id: message._id,
@@ -73,6 +76,7 @@ export const startMsg = async (req: AuthRequest, res: Response) => {
       {
         _id: msgId,
         $or: [{ sender_id: userId }, { receiver_id: userId }],
+        $and: [visibleAt()],
       },
       { $addToSet: { starred: userId } },
       { returnDocument: "after" },
@@ -97,6 +101,7 @@ export const unStartMsg = async (req: AuthRequest, res: Response) => {
       {
         _id: msgId,
         $or: [{ sender_id: userId }, { receiver_id: userId }],
+        $and: [visibleAt()],
       },
       { $pull: { starred: userId } },
       { returnDocument: "after" },
@@ -221,7 +226,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
       };
       await Message.bulkWrite(msgBulk.map((operation) => {
         if ("updateMany" in operation) {
-          operation.updateMany.filter = { $and: [operation.updateMany.filter, participants] };
+          operation.updateMany.filter = { $and: [operation.updateMany.filter, participants, visibleAt()] };
         }
         return operation;
       }), { session });
@@ -232,6 +237,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
               {
                 $match: {
                   _id: { $in: objectIds },
+                  $and: [visibleAt()],
                   $or: [
                     { sender_id: userId, receiver_id: scId },
                     { receiver_id: userId, sender_id: scId },
@@ -281,6 +287,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
                     { receiver_id: userId, sender_id: scId },
                   ],
                   inTrash: { $ne: userId },
+                  $and: [visibleAt()],
                 },
               },
               { $sort: { createdAt: -1 } },
@@ -301,6 +308,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
                     { receiver_id: userId, sender_id: scId },
                   ],
                   inTrash: { $ne: scId },
+                  $and: [visibleAt()],
                 },
               },
               { $sort: { createdAt: -1 } },

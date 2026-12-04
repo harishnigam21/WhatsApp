@@ -12,6 +12,7 @@ import { isActiveCall } from "@/redux/callActions";
 import { usePathname } from "next/navigation";
 import { getMainPanels } from "./mainPanels";
 import { enableMessageAudio } from "@/services/MessageAudio";
+import { useMessageExpiry } from "@/hooks/useMessageExpiry";
 import { DocumentDraftContext, type DocumentDraft } from "./DocumentDraft";
 export default function MainLayout({
   children,
@@ -19,6 +20,7 @@ export default function MainLayout({
   children: React.ReactNode;
 }) {
   const dispatch = useAppDispatch();
+  useMessageExpiry();
   const showCalls = usePathname() === "/calls";
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);

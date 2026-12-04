@@ -46,6 +46,10 @@ const messageSchema = new mongoose.Schema(
       },
     ],
     clientMessageId: String,
+    expiresAt: Date,
+    expiryHiddenAt: Date,
+    expiryRetryAt: Date,
+    expiryCleanedAt: Date,
     forwarded: { type: Boolean, default: false },
     forwardBatchHash: { type: String, select: false },
     replyToId: { type: mongoose.Schema.Types.ObjectId, ref: "messages" },
@@ -85,6 +89,9 @@ const messageSchema = new mongoose.Schema(
 );
 export type IMessage = InferSchemaType<typeof messageSchema>;
 messageSchema.index({ createdAt: 1 });
+messageSchema.index({ expiresAt: 1, expiryCleanedAt: 1 });
+messageSchema.index({ expiryCleanedAt: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
+messageSchema.index({ "attachments.public_id": 1 });
 messageSchema.index({ sender_id: 1, receiver_id: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ starred: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ sender_id: 1, clientMessageId: 1 }, {

@@ -16,6 +16,7 @@ import cookieParser from "cookie-parser";
 import User from "./models/User";
 import { registerFileUploadHandlers } from "./socket/handlers/fileUpload";
 import { cleanAttachmentUploads } from "./socket/services/attachmentUploads";
+import { expireMessages } from "./socket/services/expireMessages";
 import { sendMessage } from "./socket/handlers/sendMessage";
 import { seenAll } from "./socket/handlers/seenAll";
 import { markSeen } from "./socket/handlers/markSeen";
@@ -161,5 +162,17 @@ server.listen(PORT, () =>
 );
 setInterval(() => {
   if (dependenciesReady()) void cleanAttachmentUploads().catch(() => console.error("Attachment cleanup failed"));
+}, 15_000).unref();
+let expiringMessages = false;
+setInterval(async () => {
+  if (!dependenciesReady() || expiringMessages) return;
+  expiringMessages = true;
+  try {
+    await expireMessages(io);
+  } catch {
+    console.error("Disappearing message cleanup failed");
+  } finally {
+    expiringMessages = false;
+  }
 }, 15_000).unref();
 export default server;

@@ -9,6 +9,8 @@ import {
   bulkAddContact,
   requestChatSync,
   updateChatPreference,
+  updateChatTimer,
+  pruneExpiredMessages,
   updateMessagePin,
   updateMessageReactions,
   starMsg,
@@ -108,7 +110,8 @@ export const socketMiddleware: Middleware =
           messageData: MessageType;
           senderDetail: Parameters<typeof addReceiverMessage>[0]["sender"];
         }) => {
-          if (socket !== boundSocket || messageData.receiver_id !== userId) return;
+          if (socket !== boundSocket || messageData.receiver_id !== userId ||
+            (messageData.expiresAt && Date.parse(messageData.expiresAt) <= Date.now())) return;
           const status = recentIncoming.get(messageData._id);
           const read = status === "read" || messageData.seen === "seen";
           rememberIncoming(messageData._id, read ? "read" : "received");
@@ -173,6 +176,14 @@ export const socketMiddleware: Middleware =
           store.dispatch(updateChatPreference(preference));
         });
         socket.on("chatChanged", ({ contactId }: { contactId?: string }) => {
+          store.dispatch(requestChatSync(contactId));
+        });
+        socket.on("chatTimerUpdated", (data: Parameters<typeof updateChatTimer>[0]) => {
+          if (socket === boundSocket) store.dispatch(updateChatTimer(data));
+        });
+        socket.on("messageExpired", ({ id, contactId }: { id: string; contactId: string }) => {
+          if (socket !== boundSocket) return;
+          store.dispatch(pruneExpiredMessages({ id, now: Date.now() }));
           store.dispatch(requestChatSync(contactId));
         });
         socket.on("semiSeenDone", (data) => {

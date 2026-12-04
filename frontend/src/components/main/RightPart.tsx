@@ -290,8 +290,10 @@ export default function RightPart({
       const response = await attachmentAck<{ messageData?: MessageType }>("upload-file", payload, 60_000);
       sent = true;
       if (response.messageData) dispatch(addSenderMessage({ data: response.messageData, localSend: true }));
-      void Promise.all(staged.map(({ file, url }) => saveToDB(url, file)))
-        .then(() => cleanupOldMedia()).catch(() => {});
+      if (response.messageData && !response.messageData.expiresAt) {
+        void Promise.all(staged.map(({ file, url }) => saveToDB(url, file)))
+          .then(() => cleanupOldMedia()).catch(() => {});
+      }
     } catch (error) {
       if (!signal.aborted) toast.error(error instanceof Error ? error.message : "Could not send attachments.");
     } finally {

@@ -6,6 +6,7 @@ import { io, userSocketIds } from "../server";
 import { isChatBlocked } from "../socket/services/chatBlocking";
 import type { AuthRequest } from "../types/AuthRequest";
 import { getServerError } from "../utils/serverError";
+import { visibleAt } from "../socket/services/messageExpiry";
 
 const emojis = new Set(["👍", "❤️", "😂", "😮", "😢", "🙏"]);
 
@@ -16,6 +17,7 @@ function visibleMessage(id: string, user: mongoose.Types.ObjectId) {
     deletedForEveryone: { $ne: true },
     deletedFor: { $ne: user },
     inTrash: { $ne: user },
+    $and: [visibleAt()],
   };
 }
 

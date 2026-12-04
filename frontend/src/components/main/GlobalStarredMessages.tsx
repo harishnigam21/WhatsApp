@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, Paperclip, Star } from "lucide-react";
 import useApi from "@/hooks/useApi";
+import { useVisibleMessages } from "@/hooks/useMessageExpiry";
 
 type StarredMessage = {
   _id: string;
@@ -11,6 +12,7 @@ type StarredMessage = {
   chatName: string;
   fromYou: boolean;
   createdAt: string;
+  expiresAt?: string;
   content?: string;
   attachmentNames: string[];
 };
@@ -20,6 +22,7 @@ type StarredPage = { messages: StarredMessage[]; next: string | null };
 export default function GlobalStarredMessages({ onBack }: { onBack: () => void }) {
   const { sendRequest } = useApi<StarredPage>();
   const [messages, setMessages] = useState<StarredMessage[]>([]);
+  const visible = useVisibleMessages(messages);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading");
@@ -53,7 +56,7 @@ export default function GlobalStarredMessages({ onBack }: { onBack: () => void }
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-3 scrollbar-thin" aria-busy={status === "loading"}>
         <ul className="space-y-2">
-          {messages.map((message) => (
+          {visible.map((message) => (
             <li key={message._id}>
               <Link href={`/c=${message.contactId}`} onClick={onBack} className="group flex items-start gap-3 rounded-2xl border border-borderhl/35 bg-bgsec/60 p-3 transition-colors hover:border-pri/45 focus-visible:outline-2 focus-visible:outline-pri">
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-pri/12 text-pri"><Star size={16} aria-hidden /></span>
@@ -75,7 +78,7 @@ export default function GlobalStarredMessages({ onBack }: { onBack: () => void }
             </li>
           ))}
         </ul>
-        {status === "loaded" && !messages.length && (
+        {status === "loaded" && !visible.length && (
           <div className="grid justify-items-center gap-3 px-3 py-10 text-center text-sm text-txsec">
             <Star size={24} aria-hidden />
             <p>No starred messages yet.</p>

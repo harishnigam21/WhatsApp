@@ -1,7 +1,7 @@
 import Image from "next/image";
 import { renderFileIcon } from "../main/RightPart";
 import { AttachmentType, setCachedUrls } from "@/redux/slices/ChatSlice";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cleanupOldMedia, getFromDB, saveToDB } from "@/utils/indexedDB";
 import { formatBytes } from "@/utils/formatBytes";
 import { ArrowDown, LoaderCircle } from "lucide-react";
@@ -14,11 +14,13 @@ export default function AttachmentGrid({
   attachmentLength,
   sectionWidth,
   hideOptions,
+  ephemeral = false,
 }: {
   attachment: AttachmentType[];
   attachmentLength: number;
   sectionWidth: number;
   hideOptions: () => void;
+  ephemeral?: boolean;
 }) {
   const gridColCalculate = attachmentLength > 2 ? 2 : attachmentLength;
   const [URLtoDownload, setURLToDownload] = useState<string[]>([]);
@@ -28,9 +30,20 @@ export default function AttachmentGrid({
   const [download, setDownload] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<FileItemType[] | null>(null);
   const [ABS, setABS] = useState<number>(0); //Attachment block size
-  const cachedUrls = useAppSelector((store) => store.chat.cachedUrls);
+  const storedUrls = useAppSelector((store) => store.chat.cachedUrls);
+  const [temporary, setTemporary] = useState<Record<string, string>>({});
+  const temporaryUrls = useRef<Set<string> | null>(null);
+  const cachedUrls = ephemeral ? temporary : storedUrls;
   const dispatch = useAppDispatch();
   const router = useRouter();
+  useEffect(() => {
+    const urls = new Set<string>();
+    temporaryUrls.current = urls;
+    return () => {
+      temporaryUrls.current = null;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
   const handleDownload = async () => {
     if (URLtoDownload.length === 0 || download) return;
     const originalSizeBackup = toDownload;
@@ -39,7 +52,7 @@ export default function AttachmentGrid({
       const progressMap: { [url: string]: number } = {};
       const downloadPromises = URLtoDownload.map(async (itemUrl) => {
         let nextLocalUrl;
-        const cached = await getFromDB(itemUrl);
+        const cached = !ephemeral && await getFromDB(itemUrl);
         if (cached) {
           nextLocalUrl = URL.createObjectURL(cached.blob);
           progressMap[itemUrl] = cached.blob.size;
@@ -72,11 +85,18 @@ export default function AttachmentGrid({
           progressMap[itemUrl] = downloadedBlob.size;
           updateCombinedProgress(progressMap);
 
-          await saveToDB(itemUrl, downloadedBlob);
+          if (!ephemeral) await saveToDB(itemUrl, downloadedBlob);
           nextLocalUrl = URL.createObjectURL(downloadedBlob);
         }
         // Safely update state maps using functional state changes
-        dispatch(
+        if (ephemeral) {
+          if (!temporaryUrls.current) {
+            URL.revokeObjectURL(nextLocalUrl);
+            return;
+          }
+          temporaryUrls.current.add(nextLocalUrl);
+          setTemporary((current) => ({ ...current, [itemUrl]: nextLocalUrl }));
+        } else dispatch(
           setCachedUrls({
             [itemUrl]: nextLocalUrl,
           }),
@@ -129,7 +149,7 @@ export default function AttachmentGrid({
         const locallyFoundMap = new Map<string, string>();
         await Promise.all(
           attachment.map(async (item) => {
-            const cached = await getFromDB(item.url);
+            const cached = !ephemeral && await getFromDB(item.url);
             if (!cached) {
               accumulatedDownloadSize += item.size;
               outstandingDownloads.push(item.url);
@@ -162,7 +182,7 @@ export default function AttachmentGrid({
       isMounted = false;
       urlsToCleanup.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [attachment]);
+  }, [attachment, ephemeral]);
   useEffect(() => {
     hideOptions();
   }, [selectedFile]);

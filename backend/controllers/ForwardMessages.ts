@@ -12,6 +12,7 @@ import { onOnlineChangeStatus } from "../socket/services/onOnlineChangeStatus";
 import { userSocketIds } from "../socket/services/userSocketIds";
 import type { AuthRequest } from "../types/AuthRequest";
 import { getServerError } from "../utils/serverError";
+import { messageExpiry, visibleAt } from "../socket/services/messageExpiry";
 
 const limit = 20;
 const requestIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -41,6 +42,7 @@ function payload(message: MessageDocument) {
     starred: message.starred.some((id) => String(id) === String(message.sender_id)),
     forwarded: true,
     createdAt: message.createdAt,
+    expiresAt: message.expiresAt,
   };
 }
 
@@ -60,7 +62,7 @@ async function saveForRecipient(sender: string, recipient: string, messageIds: s
       throw new ForwardError("This forwarding request has already been used.");
     }
     // A retry confirms the original write without bringing back messages deleted since that write.
-    const visible = existing.filter((message) => !message.deletedForEveryone &&
+    const visible = existing.filter((message) => (!message.expiresAt || message.expiresAt > new Date()) && !message.deletedForEveryone &&
       !message.deletedFor.some((id) => String(id) === sender) &&
       !message.inTrash.some((id) => String(id) === sender));
     const order = new Map(clientMessageIds.map((id, index) => [id, index]));
@@ -80,7 +82,8 @@ async function saveForRecipient(sender: string, recipient: string, messageIds: s
         deletedFor: { $ne: sender },
         inTrash: { $ne: sender },
         deletedForEveryone: { $ne: true },
-      }).select("content attachments").session(session).lean();
+        $and: [visibleAt()],
+      }).select("content attachments expiresAt").session(session).lean();
       const sourceById = new Map(sources.map((message) => [String(message._id), message]));
       if (sourceById.size !== messageIds.length || sources.some((message) => !message.content?.trim() && !message.attachments?.length)) {
         throw new ForwardError("One or more selected messages are unavailable.");
@@ -88,9 +91,11 @@ async function saveForRecipient(sender: string, recipient: string, messageIds: s
 
       const online = Boolean(userSocketIds.get(recipient)?.size);
       const seen = sender === recipient ? "seen" : online ? "semiseen" : "unseen";
+      const chatExpiry = await messageExpiry(sender, recipient, session);
       // Build each message in send order so the final ID becomes the last-message pointer.
       const messages = await Message.create(messageIds.map((sourceId, index) => {
         const source = sourceById.get(sourceId)!;
+        const expiresAt = source.expiresAt && (!chatExpiry || source.expiresAt < chatExpiry) ? source.expiresAt : chatExpiry;
         return {
           sender_id: sender,
           receiver_id: recipient,
@@ -100,6 +105,7 @@ async function saveForRecipient(sender: string, recipient: string, messageIds: s
           forwarded: true,
           forwardBatchHash: batchHash,
           seen,
+          expiresAt,
         };
       }), { session, ordered: true });
       const ids = messages.map(({ _id }) => _id);

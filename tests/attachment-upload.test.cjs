@@ -8,6 +8,8 @@ require("./support.cjs");
 const mongoose = require("../backend/node_modules/mongoose");
 
 test("cancelled upload batches cannot publish and cleanup never claims sent batches", async (t) => {
+  const timer = require("../backend/models/ChatTimer.ts").default;
+  t.mock.method(timer, "findById", () => ({ select() { return this; }, lean() { return this; }, session() {}, then(resolve) { resolve({ seconds: 86_400 }); } }));
   const owner = new mongoose.Types.ObjectId().toString();
   const recipient = new mongoose.Types.ObjectId().toString();
   const batchId = randomUUID();
@@ -96,6 +98,7 @@ test("cancelled upload batches cannot publish and cleanup never claims sent batc
   assert.equal(response.success, true);
   assert.equal(response.messageData.content, "caption");
   assert.equal(response.messageData.attachments.length, 1);
+  assert.ok(response.messageData.expiresAt > response.messageData.createdAt);
   const sentId = response.messageData._id;
   await handlers.get("upload-file")(payload, (_, value) => { response = value; });
   assert.equal(response.messageData._id, sentId);

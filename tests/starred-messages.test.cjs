@@ -36,10 +36,11 @@ test("the account-wide starred list scopes results and pagination to the signed-
   assert.deepEqual(response.body, { messages: [rows[0]], next: encodeChatCursor(rows[0]) });
 
   await getStarredMessages({ ...request, query: { limit: "1", cursor: response.body.next } }, response);
-  assert.deepEqual(pipeline[0].$match.$and, [{ $or: [
+  assert.deepEqual(pipeline[0].$match.$and[0], { $or: [
     { createdAt: { $lt: createdAt } },
     { createdAt, _id: { $lt: rows[0]._id } },
-  ] }]);
+  ] });
+  assert.ok(pipeline[0].$match.$and[1].$or[1].expiresAt.$gt instanceof Date);
 
   await getStarredMessages({ ...request, query: { limit: "51" } }, response);
   assert.equal(response.code, 400);

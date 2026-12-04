@@ -8,12 +8,14 @@ require("./support.cjs");
 const mongoose = require("../backend/node_modules/mongoose");
 
 test("forwarding scopes sources, persists recipient unread state, and retries without duplicate delivery", async (t) => {
+  const timer = require("../backend/models/ChatTimer.ts").default;
+  t.mock.method(timer, "findById", () => ({ select() { return this; }, lean() { return this; }, session() {}, then(resolve) { resolve(null); } }));
   const newId = () => new mongoose.Types.ObjectId().toString();
   const sender = newId();
   const online = newId();
   const offline = newId();
   const blocked = newId();
-  const source = { _id: newId(), content: "Original caption", attachments: [{ url: "https://example.com/photo", name: "Photo" }] };
+  const source = { _id: newId(), content: "Original caption", expiresAt: new Date(Date.now() + 60_000), attachments: [{ url: "https://example.com/photo", name: "Photo" }] };
   const deleted = newId();
   const writes = [];
   const unreadWrites = [];
@@ -81,6 +83,7 @@ test("forwarding scopes sources, persists recipient unread state, and retries wi
   assert.equal(writes.length, 2);
   assert.deepEqual(response.body.results[0].messageData[0].attachments, source.attachments);
   assert.equal(response.body.results[0].messageData[0].forwarded, true);
+  assert.equal(response.body.results[0].messageData[0].expiresAt, source.expiresAt);
   assert.deepEqual(unreadWrites.map(({ $addToSet }) => $addToSet), [
     { [`unreadCounts.${online}`]: { $each: [writes[0]._id] } },
     { [`unreadCounts.${offline}`]: { $each: [writes[1]._id] } },

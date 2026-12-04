@@ -15,10 +15,74 @@ const {
   default: chatReducer,
   addReceiverMessage,
   addSenderMessage,
+  pruneExpiredMessages,
   setSelectedContact,
   updateChatPreference,
   updateChatUnread,
 } = require("../frontend/src/redux/slices/ChatSlice.ts");
+
+test("local expiry removes message content, attachment references, and quotes", () => {
+  const now = Date.now();
+  const expiresAt = new Date(now).toISOString();
+  const expired = { _id: "old", sender_id: "peer", content: "expired", expiresAt, attachments: [{ url: "old.jpg" }] };
+  const reply = { _id: "new", sender_id: "me", content: "ok", replyToId: expired._id, replyPreview: { content: "expired", expiresAt } };
+  const state = chatReducer(undefined, setSelectedContact({ _id: "peer", messages: [expired, reply] }));
+  const updated = chatReducer(state, pruneExpiredMessages({ now }));
+  assert.deepEqual(updated.selectedContact.messages, [{ ...reply, replyPreview: undefined }]);
+});
+
+test("expiry removes unread references and only deletes unshared attachments", async (t) => {
+  const id = new mongoose.Types.ObjectId();
+  const sender = new mongoose.Types.ObjectId();
+  const recipient = new mongoose.Types.ObjectId();
+  const previous = new mongoose.Types.ObjectId();
+  const expired = { _id: id, sender_id: sender, receiver_id: recipient, attachments: [
+    { public_id: "unshared", resource_type: "image" },
+    { public_id: "shared", resource_type: "image" },
+  ] };
+  const conversation = {
+    lastMessage: new Map([[String(sender), id], [String(recipient), id]]),
+    unreadCounts: new Map([[String(recipient), [id, previous]]]),
+    save: async () => {},
+  };
+  const writes = [];
+  const removedAssets = [];
+  const events = [];
+  let removedQueue;
+  const load = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("expireMessages.ts")) {
+      if (name === "../../models/Message") return {
+        find: () => ({ sort: () => ({ limit: () => ({ select: () => ({ lean: async () => [expired] }) }) }) }),
+        findOne: (filter) => {
+          assert.ok(filter.$and[0].$or[1].expiresAt.$gt instanceof Date);
+          return { session: () => ({ sort: () => ({ select: async () => ({ _id: previous }) }) }) };
+        },
+        updateOne: async (_filter, update) => { writes.push(update); return { modifiedCount: 1 }; },
+        exists: async (filter) => filter.attachments.$elemMatch.public_id === "shared",
+      };
+      if (name === "../../models/Conversation") return { findOne: () => ({ session: async () => conversation }) };
+      if (name === "../../models/NotDelivered") return { deleteMany: async (filter) => { removedQueue = filter; } };
+      if (name === "../../utils/cloudinary") return { uploader: { destroy: async (asset) => {
+        removedAssets.push(asset);
+        return { result: "ok" };
+      } } };
+      if (name === "./userSocketIds") return { userSocketIds: new Map([[String(sender), new Set(["sender"])], [String(recipient), new Set(["receiver"])]]) };
+    }
+    return load.call(this, name, parent, ...args);
+  });
+  t.mock.method(mongoose.connection, "transaction", (work) => work({}));
+  const { expireMessages } = require("../backend/socket/services/expireMessages.ts");
+  await expireMessages({ to: (devices) => ({ emit: (event, payload) => events.push({ devices, event, payload }) }) });
+  assert.deepEqual(conversation.unreadCounts.get(String(recipient)), [previous]);
+  assert.deepEqual([...conversation.lastMessage.values()], [previous, previous]);
+  assert.deepEqual(removedQueue, { message_id: id });
+  assert.deepEqual(removedAssets, ["unshared"]);
+  assert.equal(writes[0].$unset.content, "");
+  assert.equal(writes.at(-1).$unset.attachments, "");
+  assert.equal(events.length, 2);
+  assert.ok(events.every(({ event, payload }) => event === "messageExpired" && payload.id === String(id)));
+});
 
 test("invitation links bind attribution to the verified recipient without disclosing their number", (t) => {
   const previousSecret = process.env.REFRESH_TOKEN_KEY;
@@ -264,7 +328,10 @@ test("chat library and invitation lookups are scoped to the signed-in user", asy
     { sender_id: owner, receiver_id: contact },
     { sender_id: contact, receiver_id: owner },
   ]);
-  assert.deepEqual(quoteFilter, {
+  const { $and: quoteExpiry, ...quoteScope } = quoteFilter;
+  assert.equal(quoteExpiry[0].$or[0].expiresAt, null);
+  assert.ok(quoteExpiry[0].$or[1].expiresAt.$gt instanceof Date);
+  assert.deepEqual(quoteScope, {
     deletedForEveryone: { $ne: true },
     deletedFor: { $ne: owner },
     inTrash: { $ne: owner },
@@ -307,6 +374,8 @@ test("concurrent refresh consumers share the request and each receive a readable
 });
 
 test("a text reply validates its source and a lost acknowledgement can be retried", async (t) => {
+  const timer = require("../backend/models/ChatTimer.ts").default;
+  t.mock.method(timer, "findById", () => ({ select() { return this; }, lean() { return this; }, session() {}, then(resolve) { resolve({ seconds: 86_400 }); } }));
   const sender = new mongoose.Types.ObjectId().toString();
   const receiver = new mongoose.Types.ObjectId().toString();
   const replyToId = new mongoose.Types.ObjectId().toString();
@@ -347,7 +416,11 @@ test("a text reply validates its source and a lost acknowledgement can be retrie
   assert.equal(acknowledgement.success, true);
   assert.equal(acknowledgement.messageData._id, saved._id);
   assert.equal(acknowledgement.messageData.replyToId, replyToId);
-  assert.deepEqual(sources[1], {
+  assert.equal(acknowledgement.messageData.expiresAt.getTime(), saved.expiresAt.getTime());
+  assert.ok(saved.expiresAt > saved.createdAt);
+  const { $and: expiry, ...source } = sources[1];
+  assert.ok(expiry[0].$or[1].expiresAt.$gt instanceof Date);
+  assert.deepEqual(source, {
     _id: replyToId,
     deletedForEveryone: { $ne: true },
     deletedFor: { $ne: sender },
@@ -395,7 +468,9 @@ test("message reactions, private pins, and reports respect message ownership and
   assert.equal(response.code, 400);
   assert.equal(writes.length, 0);
   await setMessageReaction({ ...request, body: { emoji: "👍" } }, response);
-  assert.deepEqual(writes[0].filter, {
+  const { $and: expiry, ...reactionTarget } = writes[0].filter;
+  assert.ok(expiry[0].$or[1].expiresAt.$gt instanceof Date);
+  assert.deepEqual(reactionTarget, {
     _id: id,
     $or: [{ sender_id: owner }, { receiver_id: owner }],
     deletedForEveryone: { $ne: true },
