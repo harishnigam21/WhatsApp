@@ -22,6 +22,7 @@ import MessageListMenu from "./MessageListMenu";
 import useApi from "@/hooks/useApi";
 import toast from "react-hot-toast";
 import { handleDeleteMessage } from "@/services/MessageDelete";
+import { playMessageSound } from "@/services/MessageAudio";
 
 export default function MessageList() {
   const selectedContact = useAppSelector((store) => store.chat.selectedContact);
@@ -150,6 +151,7 @@ const MessageBody = ({
         const data = result.data as { message?: string; status: boolean };
         if (result && result.success && data.status) {
           dispatch(starMsg({ id: item._id }));
+          playMessageSound("starred");
           toast.success("Message Starred");
         } else {
           const msg = data?.message || "Failed to Star";

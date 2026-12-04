@@ -285,7 +285,7 @@ export const socketMiddleware: Middleware =
           store.dispatch(markTextFailed(item.id));
           return;
         }
-        store.dispatch(addSenderMessage({ data: ack.sendMessage.messageData }));
+        store.dispatch(addSenderMessage({ data: ack.sendMessage.messageData, localSend: true }));
         store.dispatch(removeText(item.id));
       });
       return result;
@@ -323,6 +323,7 @@ export const socketMiddleware: Middleware =
               store.dispatch(
                 addSenderMessage({
                   data: eventResponse.messageData!,
+                  localSend: true,
                 }),
               );
             } else {

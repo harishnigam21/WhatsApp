@@ -11,6 +11,7 @@ import AudioCallInterface from "../call/AudioCallInterface";
 import { isActiveCall } from "@/redux/callActions";
 import { usePathname } from "next/navigation";
 import { getMainPanels } from "./mainPanels";
+import { enableMessageAudio } from "@/services/MessageAudio";
 export default function MainLayout({
   children,
 }: {
@@ -30,6 +31,7 @@ export default function MainLayout({
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
   const conversationActive = inviteTemplate || rightPartActive || selectedContactLoading;
   const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
+  useEffect(enableMessageAudio, []);
   useEffect(() => {
     dispatch(updateMainLayout(getMainPanels(swidth, showCalls, conversationActive)));
   }, [conversationActive, dispatch, showCalls, swidth]);

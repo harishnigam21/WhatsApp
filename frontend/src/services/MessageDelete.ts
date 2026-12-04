@@ -7,6 +7,7 @@ import {
 import { useAppSelector } from "@/redux/Store";
 import toast from "react-hot-toast";
 import { useDispatch } from "react-redux";
+import { playMessageSound } from "./MessageAudio";
 
 export const handleDeleteMessage = () => {
   const dispatch = useDispatch();
@@ -29,6 +30,7 @@ export const handleDeleteMessage = () => {
           }[];
           if (result && result.success) {
             dispatch(deleteMsg(data));
+            if (data.length > 0) playMessageSound("deleted");
             dispatch(clearSelectionFor());
             dispatch(setSelectedFor(false));
           } else {

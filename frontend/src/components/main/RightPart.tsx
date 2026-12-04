@@ -383,6 +383,7 @@ export default function RightPart({
           dispatch(
             addSenderMessage({
               data: messageResponse.messageData,
+              localSend: true,
             }),
           );
         }

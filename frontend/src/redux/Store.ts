@@ -8,6 +8,7 @@ import callSlice from "./slices/CallSlice";
 import callHistorySlice from "./slices/CallHistorySlice";
 import { socketMiddleware } from "./socketMiddleware";
 import { callAudioMiddleware } from "./callAudioMiddleware";
+import { messageAudioMiddleware } from "./messageAudioMiddleware";
 import { TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
 import { listenerMiddleware } from "./listenerMiddleware";
 import "./socketListeners";
@@ -24,7 +25,7 @@ export const store = configureStore({
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware()
       .prepend(listenerMiddleware.middleware)
-      .concat(callAudioMiddleware, socketMiddleware),
+      .concat(callAudioMiddleware, messageAudioMiddleware, socketMiddleware),
 
   devTools: process.env.NODE_ENV !== "production",
 });

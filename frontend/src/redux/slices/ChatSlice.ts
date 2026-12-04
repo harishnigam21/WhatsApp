@@ -228,6 +228,7 @@ const ChatSlice = createSlice({
       action: PayloadAction<{
         data: MessageType;
         recipient?: Pick<ActiveContact, "_id" | "name" | "lastSeen" | "fullPhone"> & { pic: string | null };
+        localSend?: boolean;
       }>,
     ) => {
       const { data, recipient } = action.payload;
