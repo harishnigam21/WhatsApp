@@ -4,6 +4,7 @@ body {
   margin: 0;
   background-color: var(--color-bgpri);
 }
+
 @theme {
   --color-bgpri: #000000;
   --color-bgsec: #212121;

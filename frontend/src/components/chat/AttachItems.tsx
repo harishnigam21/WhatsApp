@@ -9,6 +9,7 @@ import {
   UserRound,
 } from "lucide-react";
 import React, { useRef } from "react";
+import { documentPickerAccept } from "../main/DocumentDraft";
 
 export default function AttachItems({
   files,
@@ -38,8 +39,7 @@ export default function AttachItems({
             color: "#7f66ff",
             input: {
               mutiple: true,
-              accept:
-                ".pdf, .doc, .docx, .xls, .xlsx, .ppt, .pptx,application/*",
+              accept: documentPickerAccept,
             },
             onClick: () => {},
           },

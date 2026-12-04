@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import SideBar from "./SideBar";
 import LeftPart from "./LeftPart";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
@@ -12,6 +12,7 @@ import { isActiveCall } from "@/redux/callActions";
 import { usePathname } from "next/navigation";
 import { getMainPanels } from "./mainPanels";
 import { enableMessageAudio } from "@/services/MessageAudio";
+import { DocumentDraftContext, type DocumentDraft } from "./DocumentDraft";
 export default function MainLayout({
   children,
 }: {
@@ -29,6 +30,7 @@ export default function MainLayout({
   const selectedContactLoading = useAppSelector((store) => store.chat.selectedContactLoading);
   const rightPartActive = useAppSelector((store) => store.chat.rightPartActive);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
+  const documentDraft = useRef<DocumentDraft | null>(null);
   const conversationActive = inviteTemplate || rightPartActive || selectedContactLoading;
   const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
   useEffect(enableMessageAudio, []);
@@ -57,7 +59,9 @@ export default function MainLayout({
       {/* participant and contact list */}
       <LeftPart sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
       {/* chat Area */}
-      <div className={mainLayout.rightpart ? "contents" : "hidden"}>{children}</div>
+      <DocumentDraftContext.Provider value={documentDraft}>
+        <div className={mainLayout.rightpart ? "contents" : "hidden"}>{children}</div>
+      </DocumentDraftContext.Provider>
     </section>
   );
 }

@@ -202,7 +202,7 @@ export default function ActiveContact({
         </div>
       </div>
       {/* search and filter`` */}
-      <div className="px-5 w-full flex flex-col">
+      <div className="px-5 w-full flex flex-col mb-2">
         {/* search bar`` */}
         <div
           className={`w-full bg-bgsec rounded-full flex flex-nowrap items-center py-1 px-3 gap-2 ${searchFocus && "border border-pri"}`}
