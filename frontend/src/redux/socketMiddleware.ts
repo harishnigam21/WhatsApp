@@ -7,7 +7,6 @@ import {
   addReceiverMessage,
   addSenderMessage,
   bulkAddContact,
-  clearUnread,
   requestChatSync,
   updateChatPreference,
   starMsg,
@@ -94,6 +93,30 @@ export const socketMiddleware: Middleware =
         });
         callHandlers = registerCallSocketHandlers(socket, store, userId);
         const boundSocket = socket;
+        const recentIncoming = new Map<string, "counted" | "received" | "read">();
+        const rememberIncoming = (id: string, status: "counted" | "received" | "read") => {
+          recentIncoming.delete(id);
+          recentIncoming.set(id, status);
+          if (recentIncoming.size > 2048) {
+            const oldest = recentIncoming.keys().next();
+            if (!oldest.done) recentIncoming.delete(oldest.value);
+          }
+        };
+        const receiveMessage = ({ messageData, senderDetail }: {
+          messageData: MessageType;
+          senderDetail: Parameters<typeof addReceiverMessage>[0]["sender"];
+        }) => {
+          if (socket !== boundSocket || messageData.receiver_id !== userId) return;
+          const status = recentIncoming.get(messageData._id);
+          const read = status === "read" || messageData.seen === "seen";
+          rememberIncoming(messageData._id, read ? "read" : "received");
+          store.dispatch(addReceiverMessage({
+            data: read ? { ...messageData, seen: "seen" } : messageData,
+            sender: senderDetail,
+            alreadyCounted: status !== undefined,
+            alreadyReceived: status === "received" || status === "read",
+          }));
+        };
         let connectedBefore = false;
         const isHistoryBinding = () => socket === boundSocket && socketUserId === userId;
         socket.on("call:history-updated", (item: unknown) => {
@@ -108,59 +131,31 @@ export const socketMiddleware: Middleware =
           if (isHistoryBinding()) store.dispatch(historySocketConnected(connectedBefore));
           connectedBefore = true;
         });
-        socket.on(
-          "newMessage",
-          (data: {
-            messageData: MessageType;
-            senderDetail: {
-              _id: string;
-              name: string;
-              pic: string;
-              lastSeen: Date;
-              fullPhone: string;
-            };
-          }) => {
-            store.dispatch(
-              addReceiverMessage({
-                data: data.messageData!,
-                sender: data.senderDetail,
-              }),
-            );
-          },
-        );
+        socket.on("newMessage", receiveMessage);
         socket.on("sentMessageSynced", (data: { messageData: MessageType; recipient?: Parameters<typeof addSenderMessage>[0]["recipient"] }) => {
           store.dispatch(addSenderMessage({ data: data.messageData, recipient: data.recipient }));
         });
-        socket.on(
-          "newAttachment",
-          (data: {
-            messageData: MessageType;
-            senderDetail: {
-              _id: string;
-              name: string;
-              pic: string;
-              lastSeen: Date;
-              fullPhone: string;
-            };
-          }) => {
-            store.dispatch(
-              addReceiverMessage({
-                data: data.messageData!,
-                sender: data.senderDetail,
-              }),
-            );
-          },
-        );
-        socket.on("allSeen", (data) => {
-          const { allSeenBy } = data;
+        socket.on("newAttachment", receiveMessage);
+        socket.on("allSeen", ({ allSeenBy, messageIds }: { allSeenBy: string; messageIds?: string[] }) => {
           if (!allSeenBy) return;
-          store.dispatch(markAllSeen(allSeenBy));
+          store.dispatch(markAllSeen({ contactId: allSeenBy, messageIds }));
         });
         socket.on("seenDone", (data) => {
           const { msg_id, receiver_id, lastSeen } = data;
           store.dispatch(markSeen({ msg_id, receiver_id, lastSeen }));
         });
-        socket.on("chatUnreadUpdated", (data: { contactId: string; unread: number }) => {
+        socket.on("chatUnreadUpdated", (data: {
+          contactId: string;
+          unread: number;
+          unreadMessageIds?: string[];
+          readMessageIds?: string[];
+        }) => {
+          if (socket !== boundSocket) return;
+          // The count already includes unread messages whose delivery event may still be in flight.
+          for (const id of data.unreadMessageIds ?? []) {
+            if (!recentIncoming.has(id)) rememberIncoming(id, "counted");
+          }
+          for (const id of data.readMessageIds ?? []) rememberIncoming(id, "read");
           store.dispatch(updateChatUnread(data));
         });
         socket.on("messageStarUpdated", ({ id, starred }: { id: string; starred: boolean }) => {
@@ -309,10 +304,6 @@ export const socketMiddleware: Middleware =
             fullPhone: string;
           };
         };
-        seenAll?: {
-          success: boolean;
-          allSeenOf?: string;
-        };
       };
       socket.emit(event, data, (response: SocketResponse) => {
         switch (event) {
@@ -331,15 +322,6 @@ export const socketMiddleware: Middleware =
             }
             break;
           }
-          case "seenAll": {
-            const eventResponse = response.seenAll;
-            if (!eventResponse) return;
-            if (eventResponse.success && eventResponse.allSeenOf) {
-              store.dispatch(clearUnread(eventResponse.allSeenOf));
-            }
-            break;
-          }
-
           default:
             break;
         }

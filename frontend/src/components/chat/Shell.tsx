@@ -24,7 +24,9 @@ export default function Shell({
   const dispatch = useAppDispatch();
   const user = useAppSelector((store) => store.user.userInfo?._id);
   const isConnected = useAppSelector((state) => state.socket.isConnected);
-  const activeContacts = useAppSelector((store) => store.chat.activeContacts);
+  const unread = useAppSelector((store) => store.chat.activeContacts.find(({ _id }) => _id === dataChat?._id)?.unread);
+  const selectedChat = useAppSelector((store) => store.chat.selectedContact);
+  const chatVisible = useAppSelector((store) => store.chat.rightPartActive && store.layout.mainLayout.rightpart);
   const router = useRouter();
   const sync = useAppSelector((store) => store.chat.sync);
   const handledSync = useRef(sync.version);
@@ -56,20 +58,32 @@ export default function Shell({
       dispatch(clearSelectedContact());
     };
   }, [dispatch, dataChat, invite, router]);
+  const contactId = dataChat?._id;
+  const renderedMessages = selectedChat?._id === contactId ? selectedChat?.messages : undefined;
+  const throughMessageId = renderedMessages?.at(-1)?._id;
+  const renderedMessageCount = renderedMessages?.length;
+  const hasUnread = unread === undefined
+    ? Boolean(renderedMessages?.some((message) => message.sender_id === contactId &&
+      message.receiver_id === user && message.seen !== "seen" && !message.deletedFor && !message.deletedForEveryone))
+    : unread > 0;
   useEffect(() => {
-    if (!dataChat) return;
-    const selected = activeContacts.find((item) => item._id == dataChat._id);
-    if (!isConnected || !user || !dataChat?._id || selected?.unread == 0)
-      return;
-    dispatch(
-      sendSocketRequest({
-        event: "seenAll",
-        data: {
-          sender_id: dataChat._id,
-          receiver_id: user,
-        },
-      }),
-    );
-  }, [dispatch, isConnected, user, dataChat?._id]);
+    if (!chatVisible || !isConnected || !user || !contactId || !throughMessageId || !hasUnread) return;
+    let timer: number | undefined;
+    const readWhenVisible = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState !== "visible") return;
+      // Batch bursts of messages and use the latest rendered message as the read boundary.
+      timer = window.setTimeout(() => {
+        if (document.visibilityState !== "visible") return;
+        dispatch(sendSocketRequest({ event: "seenAll", data: { sender_id: contactId, throughMessageId } }));
+      }, 100);
+    };
+    readWhenVisible();
+    document.addEventListener("visibilitychange", readWhenVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", readWhenVisible);
+    };
+  }, [chatVisible, contactId, dispatch, hasUnread, isConnected, renderedMessageCount, throughMessageId, unread, user]);
   return null;
 }

@@ -20,6 +20,7 @@ export const onOnlineChangeStatus = async (userId: string, io: Server) => {
         {
           _id: { $in: messageIds },
           receiver_id: userId,
+          seen: "unseen",
         },
         {
           $set: {

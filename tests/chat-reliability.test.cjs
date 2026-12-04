@@ -10,7 +10,14 @@ const mongoose = require("../backend/node_modules/mongoose");
 const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
 const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
 const { initializeSiteTheme } = require("../frontend/src/utils/siteTheme.ts");
-const { default: chatReducer, addSenderMessage, setSelectedContact } = require("../frontend/src/redux/slices/ChatSlice.ts");
+const {
+  default: chatReducer,
+  addReceiverMessage,
+  addSenderMessage,
+  setSelectedContact,
+  updateChatPreference,
+  updateChatUnread,
+} = require("../frontend/src/redux/slices/ChatSlice.ts");
 
 test("the initial site theme honors a saved choice before falling back to the device setting", () => {
   function readTheme(saved, deviceDark) {
@@ -36,6 +43,129 @@ test("a sent message synced to another browser creates a chat without adding unr
   state = chatReducer(state, addSenderMessage({ data, recipient }));
   assert.equal(state.activeContacts[0].unread, 0);
   assert.deepEqual(state.selectedContact.messages, [data]);
+});
+
+test("archived conversations retain unread counts across deliveries, opening, and unarchiving", () => {
+  const peer = { _id: "peer", name: "Peer", fullPhone: "123", pic: "" };
+  const incoming = (id, content, attachments) => addReceiverMessage({
+    sender: peer,
+    data: { _id: id, sender_id: peer._id, receiver_id: "owner", createdAt: new Date(), seen: "semiseen", content, attachments },
+  });
+  const text = incoming("text", "Hello");
+  const photo = incoming("photo", null, [{ name: "Photo" }]);
+  let state = chatReducer(undefined, updateChatPreference({ contactId: peer._id, archived: true }));
+  state = chatReducer(state, text);
+  state = chatReducer(state, text);
+  state = chatReducer(state, photo);
+  assert.equal(state.preferences[peer._id].archived, true);
+  assert.equal(state.activeContacts[0].unread, 2);
+  assert.equal(state.activeContacts[0].lastMessage._id, "photo");
+
+  state = chatReducer(state, setSelectedContact({ _id: peer._id, messages: [text.payload.data, photo.payload.data] }));
+  state = chatReducer(state, updateChatUnread({ contactId: peer._id, unread: 0 }));
+  assert.equal(state.activeContacts[0].unread, 0);
+  assert.equal(state.preferences[peer._id].archived, true);
+
+  state = chatReducer(state, incoming("later", "New message"));
+  assert.equal(state.activeContacts[0].unread, 1);
+  state = chatReducer(state, updateChatPreference({ contactId: peer._id, archived: false }));
+  assert.equal(state.activeContacts[0].unread, 1);
+  assert.equal(state.preferences[peer._id].archived, false);
+});
+
+test("archive preferences apply to the signed-in account and sync only to that account's devices", async (t) => {
+  const owner = new mongoose.Types.ObjectId().toString();
+  const peer = new mongoose.Types.ObjectId().toString();
+  const events = [];
+  let query;
+  let update;
+  const originalLoad = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("ChatPreferences.ts")) {
+      if (name === "../server") return {
+        userSocketIds: new Map([[owner, new Set(["owner-device"])], [peer, new Set(["peer-device"])]]),
+        io: { to: (devices) => ({ emit: (event, payload) => events.push({ devices, event, payload }) }) },
+      };
+      if (name === "../models/ChatPreference") return {
+        find: (filter) => {
+          query = filter;
+          return { select: () => ({ lean: async () => [{ contactId: peer, favorite: true }] }) };
+        },
+        findByIdAndUpdate: (id, changes) => {
+          update = { id, changes };
+          return { select: () => ({ lean: () => ({ orFail: async () => ({ contactId: peer, favorite: true, archived: true }) }) }) };
+        },
+      };
+    }
+    return originalLoad.call(this, name, parent, ...args);
+  });
+
+  const { getChatPreferences, updateChatPreference: patch } = require("../backend/controllers/ChatPreferences.ts");
+  const response = { json(body) { this.body = body; } };
+  const request = { user: { _id: owner }, params: { id: peer }, body: { archived: true, owner: peer } };
+  await getChatPreferences(request, response);
+  assert.deepEqual(query, { owner });
+  assert.deepEqual(response.body, [{ contactId: peer, favorite: true, archived: false }]);
+  await patch(request, response);
+  assert.deepEqual(update, { id: `${owner}:${peer}`, changes: { $set: { archived: true }, $setOnInsert: { owner, contactId: peer } } });
+  assert.deepEqual(events, [{ devices: ["owner-device"], event: "chatPreferenceUpdated", payload: response.body }]);
+});
+
+test("reading a conversation leaves newer arrivals unread and receipts only the messages cleared", async (t) => {
+  const owner = new mongoose.Types.ObjectId().toString();
+  const peer = new mongoose.Types.ObjectId().toString();
+  const initial = new mongoose.Types.ObjectId();
+  const newer = new mongoose.Types.ObjectId();
+  const boundary = { _id: initial, createdAt: new Date() };
+  const session = { withTransaction: (work) => work(), endSession: async () => {} };
+  let handler;
+  let boundaryQuery;
+  let readQuery;
+  let unreadUpdate;
+  let marked;
+  const events = [];
+  const originalLoad = Module._load;
+  t.mock.method(mongoose, "startSession", async () => session);
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("seenAll.ts")) {
+      if (name === "../services/userSocketIds") return {
+        userSocketIds: new Map([[owner, new Set(["reader-device"])], [peer, new Set(["sender-device"])]]),
+      };
+      if (name === "../../models/Conversation") return {
+        findOne: () => ({ session: () => ({ select: async () => ({ _id: "chat", unreadCounts: new Map([[owner, [initial, newer]]]) }) }) }),
+        updateOne: async (_, update) => { unreadUpdate = update; },
+      };
+      if (name === "../../models/Message") return {
+        findOne: (query) => {
+          boundaryQuery = query;
+          return { session: () => ({ select: async () => boundary }) };
+        },
+        find: (query) => {
+          readQuery = query;
+          return { session: () => ({ select: () => ({ lean: async () => [{ _id: initial }] }) }) };
+        },
+        updateMany: async (query) => { marked = query; },
+      };
+    }
+    return originalLoad.call(this, name, parent, ...args);
+  });
+  const { seenAll } = require("../backend/socket/handlers/seenAll.ts");
+  seenAll({ to: (devices) => ({ emit: (event, data) => events.push({ devices, event, data }) }) },
+    { data: { userId: owner }, on: (_, listener) => { handler = listener; } });
+  await handler({ sender_id: peer, throughMessageId: String(initial) }, (response) => {
+    assert.equal(response.seenAll.success, true);
+  });
+  assert.deepEqual(boundaryQuery.$or, [{ sender_id: peer, receiver_id: owner }, { sender_id: owner, receiver_id: peer }]);
+  assert.deepEqual(readQuery.$or, [
+    { createdAt: { $lt: boundary.createdAt } },
+    { createdAt: boundary.createdAt, _id: { $lte: initial } },
+  ]);
+  assert.deepEqual(unreadUpdate, { $pull: { [`unreadCounts.${owner}`]: { $in: [initial] } } });
+  assert.deepEqual(marked._id, { $in: [initial] });
+  assert.deepEqual(events, [
+    { devices: ["reader-device"], event: "chatUnreadUpdated", data: { contactId: peer, unread: 1, unreadMessageIds: [String(newer)], readMessageIds: [String(initial)] } },
+    { devices: ["sender-device"], event: "allSeen", data: { allSeenBy: owner, messageIds: [String(initial)] } },
+  ]);
 });
 
 test("chat library and invitation lookups are scoped to the signed-in user", async (t) => {

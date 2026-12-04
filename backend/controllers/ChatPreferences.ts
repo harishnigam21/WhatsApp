@@ -8,12 +8,16 @@ import { io, userSocketIds } from "../server";
 import type { AuthRequest } from "../types/AuthRequest";
 import { getServerError } from "../utils/serverError";
 
-const fields = "contactId muted favorite restricted blocked theme list";
+const fields = "contactId archived muted favorite restricted blocked theme list";
+
+function withArchiveDefault<T extends { archived?: boolean }>(preference: T) {
+  return { ...preference, archived: preference.archived ?? false };
+}
 
 export async function getChatPreferences(req: AuthRequest, res: Response) {
   try {
     const preferences = await ChatPreference.find({ owner: req.user!._id }).select(fields).lean();
-    return res.json(preferences);
+    return res.json(preferences.map(withArchiveDefault));
   } catch (error) {
     return getServerError(res, error, "getChatPreferences");
   }
@@ -25,8 +29,9 @@ export async function updateChatPreference(req: AuthRequest, res: Response) {
   if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id)) {
     return res.status(400).json({ message: "Invalid contact" });
   }
-  const { muted, favorite, restricted, blocked, theme, list } = req.body ?? {};
+  const { archived, muted, favorite, restricted, blocked, theme, list } = req.body ?? {};
   const changes = {
+    ...(typeof archived === "boolean" ? { archived } : {}),
     ...(typeof muted === "boolean" ? { muted } : {}),
     ...(typeof favorite === "boolean" ? { favorite } : {}),
     ...(typeof restricted === "boolean" ? { restricted } : {}),
@@ -41,10 +46,11 @@ export async function updateChatPreference(req: AuthRequest, res: Response) {
     const preference = await ChatPreference.findByIdAndUpdate(`${owner}:${contactId}`, {
       $set: changes,
       $setOnInsert: { owner, contactId },
-    }, { upsert: true, returnDocument: "after" }).select(fields).lean();
+    }, { upsert: true, returnDocument: "after" }).select(fields).lean().orFail();
+    const updatedPreference = withArchiveDefault(preference);
     const devices = userSocketIds.get(owner);
-    if (devices?.size) io.to([...devices]).emit("chatPreferenceUpdated", preference);
-    return res.json(preference);
+    if (devices?.size) io.to([...devices]).emit("chatPreferenceUpdated", updatedPreference);
+    return res.json(updatedPreference);
   } catch (error) {
     return getServerError(res, error, "updateChatPreference");
   }
@@ -59,8 +65,9 @@ export async function deletePersonalChat(req: AuthRequest, res: Response) {
   try {
     const user = new mongoose.Types.ObjectId(owner);
     const contact = new mongoose.Types.ObjectId(id);
-    const participants = [owner, contact.toString()].sort().map((value) => new mongoose.Types.ObjectId(value));
-    await mongoose.connection.transaction(async (session) => {
+    const contactId = contact.toString();
+    const participants = [owner, contactId].sort().map((value) => new mongoose.Types.ObjectId(value));
+    const preference = await mongoose.connection.transaction(async (session) => {
       await Message.updateMany({
         inTrash: { $ne: user },
         $or: [{ sender_id: user, receiver_id: contact }, { sender_id: contact, receiver_id: user }],
@@ -69,9 +76,17 @@ export async function deletePersonalChat(req: AuthRequest, res: Response) {
         $addToSet: { hiddenFor: user },
         $unset: { [`lastMessage.${owner}`]: "", [`unreadCounts.${owner}`]: "" },
       }, { session, timestamps: false });
+      return ChatPreference.findOneAndUpdate(
+        { _id: `${owner}:${contactId}`, archived: true },
+        { $set: { archived: false } },
+        { session, returnDocument: "after" },
+      ).select(fields).lean();
     });
     const devices = userSocketIds.get(owner);
-    if (devices?.size) io.to([...devices]).emit("chatChanged", { contactId: contact.toString() });
+    if (devices?.size) {
+      io.to([...devices]).emit("chatChanged", { contactId });
+      if (preference) io.to([...devices]).emit("chatPreferenceUpdated", withArchiveDefault(preference));
+    }
     return res.json({ success: true });
   } catch (error) {
     return getServerError(res, error, "deletePersonalChat");

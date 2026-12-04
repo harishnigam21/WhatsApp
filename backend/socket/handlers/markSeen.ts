@@ -45,8 +45,13 @@ export function markSeen(io: Server, socket: Socket) {
       if (!message) throw new Error("No message found");
       const readerDevices = userSocketIds.get(receiver_id);
       if (readerDevices?.size && conversation) {
-        const unread = conversation.unreadCounts?.get(receiver_id)?.length ?? 0;
-        io.to([...readerDevices]).emit("chatUnreadUpdated", { contactId: sender_id, unread });
+        const unreadMessageIds = (conversation.unreadCounts?.get(receiver_id) ?? []).map(String);
+        io.to([...readerDevices]).emit("chatUnreadUpdated", {
+          contactId: sender_id,
+          unread: unreadMessageIds.length,
+          unreadMessageIds,
+          readMessageIds: [String(message._id)],
+        });
       }
       acknowledge?.({
         seen: { msg_id, success: true },

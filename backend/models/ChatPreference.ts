@@ -4,6 +4,7 @@ const schema = new Schema({
   _id: { type: String, required: true },
   owner: { type: Schema.Types.ObjectId, required: true, index: true },
   contactId: { type: Schema.Types.ObjectId, required: true },
+  archived: { type: Boolean, default: false },
   muted: { type: Boolean, default: false },
   favorite: { type: Boolean, default: false },
   restricted: { type: Boolean, default: false },

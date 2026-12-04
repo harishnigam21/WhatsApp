@@ -3,9 +3,9 @@ import useApi from "@/hooks/useApi";
 import { useChatSettings } from "@/hooks/useChatSettings";
 import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
 import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
-import { useAppSelector } from "@/redux/Store";
-import { type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
-import { ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
+import { useAppDispatch, useAppSelector } from "@/redux/Store";
+import { requestChatSync, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
+import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
@@ -93,6 +93,7 @@ function ContactInfoContent({ contact, close, initialView }: {
   const wallpaper = useChatWallpaper(owner, contact._id);
   const [savingWallpaper, setSavingWallpaper] = useState(false);
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const settings = useChatSettings(contact._id, contact.name);
   const actions = useApi();
   const api = `api/chat/${contact._id}`;
@@ -137,12 +138,13 @@ function ContactInfoContent({ contact, close, initialView }: {
 
   const exportChat = async () => {
     setFeedback("");
-    if (!(await settings.exportChat())) setFeedback("Couldn?t export the chat. Try again.");
+    if (!(await settings.exportChat())) setFeedback("Couldn't export the chat. Try again.");
   };
 
   const deleteChat = async () => {
     const result = await actions.sendRequest(api, "DELETE");
     if (!result.success) return setFeedback("Couldn’t delete the chat. Try again.");
+    dispatch(requestChatSync(contact._id));
     close();
     router.replace("/");
   };
@@ -201,6 +203,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             <Row icon={<BookCopy size={19} />} detail={preference?.list || undefined} onClick={() => { setInput(preference?.list ?? ""); changeView("list"); }}>Chat list</Row>
           </SettingsGroup>
           <SettingsGroup title="Chat management">
+            <Row icon={preference?.archived ? <ArchiveRestore size={19} /> : <Archive size={19} />} disabled={settings.savingPreference} onClick={() => void savePreference({ archived: !preference?.archived })}>{preference?.archived ? "Unarchive chat" : "Archive chat"}</Row>
             <Row icon={<Download size={19} />} disabled={settings.exporting} onClick={() => void exportChat()}>{settings.exporting ? "Exporting chat…" : "Export chat"}</Row>
             {!isSelf && (
               <>

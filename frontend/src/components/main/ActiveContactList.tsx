@@ -15,9 +15,11 @@ import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 function ActiveContactList({
   item,
   user,
+  archived,
 }: {
   item: ActiveContact;
   user: User | null;
+  archived: boolean;
 }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -25,7 +27,7 @@ function ActiveContactList({
   const selectedContactID = useAppSelector(
     (store) => store.chat.selectedContact?._id,
   );
-  const swidth = useAppSelector((store) => store.layout.screenSize.width);
+  const menuTriggerId = `chat-options-${item._id}`;
   const isSelected = selectedContactID === item._id;
 
   const isOwnMessage = item.lastMessage.sender_id === user?._id;
@@ -49,7 +51,7 @@ function ActiveContactList({
   );
 
   const handleOptionsClick = useCallback(
-    (e: React.MouseEvent<SVGSVGElement>) => {
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       setOptions((prev) => !prev);
     },
@@ -123,16 +125,26 @@ function ActiveContactList({
                 <small>{item.unread}</small>
               </div>
             )}
-            <div
-              className={`${options ? "flex" : "hidden"} group-hover:flex items-center relative`}
-              id="activecontactellipsis"
-            >
-              <ChevronDown
-                size={14}
-                className="cursor-pointer"
+            <div className="relative flex items-center">
+              <button
+                id={menuTriggerId}
+                type="button"
+                aria-label={`Chat options for ${item.name}`}
+                aria-expanded={options}
+                className="rounded-full p-1 text-txsec hover:bg-borderhl/30 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
                 onClick={handleOptionsClick}
-              />
-              {options && <ActiveContactListMenu setOptions={setOptions} />}
+              >
+                <ChevronDown size={16} aria-hidden />
+              </button>
+              {options && (
+                <ActiveContactListMenu
+                  contactId={item._id}
+                  contactName={item.name}
+                  archived={archived}
+                  triggerId={menuTriggerId}
+                  setOptions={setOptions}
+                />
+              )}
             </div>
           </div>
         </div>

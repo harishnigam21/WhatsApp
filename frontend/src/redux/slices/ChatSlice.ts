@@ -43,6 +43,7 @@ export interface ActiveContact {
 }
 export interface ChatPreference {
   contactId: string;
+  archived?: boolean;
   muted: boolean;
   favorite: boolean;
   restricted: boolean;
@@ -192,35 +193,39 @@ const ChatSlice = createSlice({
       action: PayloadAction<{
         data: MessageType;
         sender?: Pick<ActiveContact, "_id" | "name" | "pic" | "lastSeen" | "fullPhone">;
+        alreadyCounted?: boolean;
+        alreadyReceived?: boolean;
       }>,
     ) => {
       const data = action.payload.data;
       if (data.sender_id === data.receiver_id) return;
       const sender = action.payload.sender;
-      if (sender?._id === data.sender_id && !state.activeContacts.some(({ _id }) => _id === sender._id)) {
-        state.activeContacts.unshift({ ...sender, unread: 0, lastMessage: data });
+      const contact = state.activeContacts.find(({ _id }) => _id === data.sender_id);
+      const selected = state.selectedContact?._id === data.sender_id ? state.selectedContact : null;
+      const current = selected?.messages.find(({ _id }) => _id === data._id);
+      const alreadyListed = contact?.lastMessage._id === data._id;
+      const unreadIncrement = !action.payload.alreadyCounted && !current && !alreadyListed && data.seen !== "seen" ? 1 : 0;
+      const message = current?.seen === "seen" ? { ...data, seen: "seen" as const } : data;
+      if (contact) {
+        if (alreadyListed || !Number.isFinite(Date.parse(String(contact.lastMessage.createdAt))) ||
+          Date.parse(String(message.createdAt)) >= Date.parse(String(contact.lastMessage.createdAt))) {
+          contact.lastMessage = contact.lastMessage.seen === "seen" && alreadyListed
+            ? { ...message, seen: "seen" }
+            : message;
+        }
+        contact.unread += unreadIncrement;
+      } else if (sender?._id === data.sender_id) {
+        state.activeContacts.unshift({ ...sender, unread: unreadIncrement, lastMessage: message });
       }
-      const findInActiveContact = state.activeContacts.findIndex(
-        (item) => item._id == data.sender_id,
-      );
-      if (findInActiveContact !== -1) {
-        state.activeContacts[findInActiveContact].lastMessage = data;
-      }
-      if (state.selectedContact?._id == data.sender_id) {
-        state.selectedContact.messages = state.selectedContact.messages.filter(
-          (item) => item._id !== data._id,
-        );
-        state.selectedContact.messages.push(data);
-        state.selectedContact.status = true;
-        state.selectedContact.lastSeen = data.createdAt;
-      } else {
-        state.activeContacts = state.activeContacts.map((item) => {
-          if (item._id == data.sender_id) {
-            return { ...item, unread: item.unread + 1 };
-          } else {
-            return item;
-          }
-        });
+      if (selected) {
+        if (current) {
+          selected.messages = selected.messages.map((item) => item._id === data._id ? message : item);
+        } else {
+          selected.messages.push(message);
+          selected.messages.sort((a, b) => Date.parse(String(a.createdAt)) - Date.parse(String(b.createdAt)));
+        }
+        selected.status = true;
+        selected.lastSeen = data.createdAt;
       }
     },
     addSenderMessage: (
@@ -260,19 +265,17 @@ const ChatSlice = createSlice({
         }
       }
     },
-    markAllSeen: (state, action: PayloadAction<string>) => {
-      const id = action.payload;
-      if (id == state.selectedContact?._id) {
+    markAllSeen: (state, action: PayloadAction<string | { contactId: string; messageIds?: string[] }>) => {
+      const { contactId, messageIds } = typeof action.payload === "string" ? { contactId: action.payload } : action.payload;
+      const seenIds = messageIds ? new Set(messageIds) : null;
+      const wasRead = (item: MessageType) => item.receiver_id === contactId && (!seenIds || seenIds.has(item._id));
+      if (contactId === state.selectedContact?._id) {
         state.selectedContact.messages.forEach((item) => {
-          if (item.receiver_id == id) item.seen = "seen";
+          if (wasRead(item)) item.seen = "seen";
         });
       }
-      const findInActiveContact = state.activeContacts.findIndex(
-        (item) => item._id == id,
-      );
-      if (findInActiveContact !== -1) {
-        state.activeContacts[findInActiveContact].lastMessage.seen = "seen";
-      }
+      const last = state.activeContacts.find(({ _id }) => _id === contactId)?.lastMessage;
+      if (last && wasRead(last)) last.seen = "seen";
     },
     markAllSeenBYViewer: (state, action: PayloadAction<string>) => {
       const id = action.payload;
@@ -299,8 +302,6 @@ const ChatSlice = createSlice({
       const findInActiveContact = state.activeContacts.findIndex(
         (item) => item._id == action.payload.receiver_id,
       );
-      state.activeContacts[findInActiveContact].unread = 0;
-
       if (state.selectedContact?._id == action.payload.receiver_id) {
         state.selectedContact.messages = state.selectedContact.messages.map(
           (item) => {
@@ -329,7 +330,7 @@ const ChatSlice = createSlice({
       const messageIds = action.payload.messageIds;
       if (state.selectedContact?._id == receiver_id) {
         state.selectedContact.messages.forEach((item) => {
-          if (messageIds.includes(item._id)) {
+          if (item.seen === "unseen" && messageIds.includes(item._id)) {
             item.seen = "semiseen";
           }
         });
@@ -339,7 +340,7 @@ const ChatSlice = createSlice({
       );
       if (findInActiveContact !== -1) {
         const a = state.activeContacts[findInActiveContact].lastMessage;
-        if (messageIds.includes(a._id)) {
+        if (a.seen === "unseen" && messageIds.includes(a._id)) {
           a.seen = "semiseen";
         }
       }
@@ -352,10 +353,18 @@ const ChatSlice = createSlice({
       if (findInActiveContact !== -1)
         state.activeContacts[findInActiveContact].unread = 0;
     },
-    updateChatUnread: (state, action: PayloadAction<{ contactId: string; unread: number }>) => {
-      const { contactId, unread } = action.payload;
+    updateChatUnread: (state, action: PayloadAction<{ contactId: string; unread: number; readMessageIds?: string[] }>) => {
+      const { contactId, unread, readMessageIds } = action.payload;
       const chat = state.activeContacts.find(({ _id }) => _id === contactId);
       if (chat) chat.unread = unread;
+      if (!readMessageIds?.length) return;
+      const read = new Set(readMessageIds);
+      if (chat && read.has(chat.lastMessage._id)) chat.lastMessage.seen = "seen";
+      if (state.selectedContact?._id === contactId) {
+        for (const message of state.selectedContact.messages) {
+          if (read.has(message._id)) message.seen = "seen";
+        }
+      }
     },
     setCachedUrls: (state, action: PayloadAction<Record<string, string>>) => {
       const payload = action.payload;

@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArrowLeft,
   EllipsisVertical,
   LockKeyhole,
   PanelLeftOpen,
@@ -9,7 +10,7 @@ import {
 import ActiveContactList from "./ActiveContactList";
 import { BiSolidCommentAdd } from "react-icons/bi";
 import LeftPartMenu from "./LeftPartMenu";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAppSelector } from "@/redux/Store";
 import { useContactSearch } from "@/hooks/useContactSearch";
 import { ActiveContact as AContact } from "@/redux/slices/ChatSlice";
@@ -38,12 +39,25 @@ export default function ActiveContact({
   };
 }) {
   const [filterSelected, setFiterSelected] = useState<string>("all");
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const { activeContacts, preferences } = useAppSelector((store) => store.chat);
+  const sortedContacts = useMemo(() => {
+    const messageTime = ({ lastMessage }: AContact) => new Date(lastMessage.createdAt).getTime() || 0;
+    return [...activeContacts].sort((a, b) => messageTime(b) - messageTime(a));
+  }, [activeContacts]);
   const { search, setSearch, filteredContacts } =
-    useContactSearch<AContact>(activeContacts);
+    useContactSearch<AContact>(sortedContacts);
   const user = useAppSelector((store) => store.user.userInfo);
   const listNames = [...new Set(Object.values(preferences ?? {}).map(({ list }) => list).filter(Boolean))];
-  const shownContacts = filteredContacts.filter((item) => {
+  const archivedUnread = activeContacts.reduce((count, item) =>
+    preferences?.[item._id]?.archived ? count + item.unread : count, 0);
+  const openArchive = (open: boolean) => {
+    setSearch("");
+    setArchiveOpen(open);
+  };
+  const shownContacts = (search.trim() ? filteredContacts : sortedContacts).filter((item) => {
+    const archived = Boolean(preferences?.[item._id]?.archived);
+    if (archiveOpen || archived) return archiveOpen && archived;
     if (filterSelected === "restricted") return preferences?.[item._id]?.restricted;
     if (preferences?.[item._id]?.restricted) return false;
     if (filterSelected === "unread") return item.unread > 0;
@@ -68,8 +82,13 @@ export default function ActiveContact({
               <PanelLeftOpen />
             </div>
           )}
+          {archiveOpen && (
+            <button type="button" onClick={() => openArchive(false)} aria-label="Back to chats" className="rounded-full p-2 hover:bg-bgsec">
+              <ArrowLeft size={20} aria-hidden />
+            </button>
+          )}
           <h3 className="text-[21px] font-bold text-txpri/95">
-            {process.env.NEXT_PUBLIC_PROJECT_NAME}
+            {archiveOpen ? "Archived chats" : process.env.NEXT_PUBLIC_PROJECT_NAME}
           </h3>
         </div>
         <div className="flex flex-nowrap items-center gap-2">
@@ -105,7 +124,8 @@ export default function ActiveContact({
             type="search"
             name="searchActiveContact"
             id="searchActiveContact"
-            placeholder="Search or start a new chat"
+            aria-label={archiveOpen ? "Search archived chats" : "Search chats"}
+            placeholder={archiveOpen ? "Search archived chats" : "Search or start a new chat"}
             className="w-full py-1.5 text-sm outline-none focus:outline-none place-content-center"
             onFocus={() => {
               setSearcFocus(true);
@@ -117,7 +137,7 @@ export default function ActiveContact({
           />
         </div>
         {/* filter button`` */}
-        <div className="flex flex-nowrap items-center mt-3 gap-2 overflow-x-auto scrollbar-none">
+        {!archiveOpen && <div className="flex flex-nowrap items-center mt-3 gap-2 overflow-x-auto scrollbar-none">
           {[
             { name: "All", key: "all" },
             { name: "Unread", key: "unread" },
@@ -141,28 +161,36 @@ export default function ActiveContact({
           >
             <Plus size={18} />
           </button>
-        </div>
+        </div>}
       </div>
       {/*Achive && chatting users */}
       <div className="w-full h-full flex flex-col overflow-y-auto scrollbar-thin scrollbar-thumb-borderhl">
-        {/* archive */}
-        <div className="px-2 my-3 w-full text-txpri/75">
-          <div className="flex items-center gap-6 px-6 py-3 rounded-xl cursor-pointer hover:bg-bgsec active:bg-bgsec">
-            <Archive size={20} />
-            <p>Archived</p>
+        {!archiveOpen && (
+          <div className="my-3 w-full px-2 text-txpri/75">
+            <button type="button" onClick={() => openArchive(true)} className="flex w-full items-center gap-4 rounded-xl px-6 py-3 text-left hover:bg-bgsec active:bg-bgsec">
+              <Archive size={20} aria-hidden />
+              <span className="flex-1 font-medium">Archived</span>
+              {archivedUnread > 0 && (
+                <span className="rounded-full bg-pri/15 px-2 py-0.5 text-xs font-semibold text-pri">
+                  {archivedUnread}<span className="sr-only"> unread messages</span>
+                </span>
+              )}
+            </button>
           </div>
-        </div>
+        )}
+        {archiveOpen && <p className="px-5 py-4 text-sm text-txsec">Chats stay archived when new messages arrive.</p>}
         {shownContacts.length > 0 ? (
-          shownContacts.map((item, i) => (
+          shownContacts.map((item) => (
             <ActiveContactList
-              key={`leftbar/contact/listed/${i}`}
+              key={item._id}
               item={item}
               user={user}
+              archived={archiveOpen}
             />
           ))
         ) : (
           <div className="grow w-full h-full flex items-center justify-center text-txpri/70">
-            no chats
+            {archiveOpen ? (search.trim() ? "No archived chats match your search." : "No archived chats yet.") : "No chats"}
           </div>
         )}
       </div>

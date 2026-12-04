@@ -12,34 +12,53 @@ export function seenAll(io: Server, socket: Socket) {
   socket.on("seenAll", async (data, acknowledge) => {
     const session = await mongoose.startSession();
     try {
-      const { sender_id } = data;
+      const { sender_id, throughMessageId } = data ?? {};
       const receiver_id = authenticatedUserId;
-      const sortedParticipants = [
-        sender_id.toString(),
-        receiver_id.toString(),
-      ].sort();
-      await session.withTransaction(async () => {
-        const conversation = await Conversation.findOneAndUpdate(
-          { participants: sortedParticipants },
-          {
-            $set: {
-              [`unreadCounts.${receiver_id}`]: [],
-            },
-          },
-          {
-            returnDocument: "before",
-            session,
-          },
-        ).select({
-          [`unreadCounts.${receiver_id}`]: 1,
-        });
-
+      if (typeof sender_id !== "string" || !mongoose.isObjectIdOrHexString(sender_id) ||
+        (throughMessageId !== undefined &&
+          (typeof throughMessageId !== "string" || !mongoose.isObjectIdOrHexString(throughMessageId)))) {
+        throw new Error("Invalid conversation or message ID");
+      }
+      const contactId = sender_id.toLowerCase();
+      const participants = [contactId, receiver_id].sort().map((id) => new mongoose.Types.ObjectId(id));
+      const unreadPath = `unreadCounts.${receiver_id}`;
+      const { unreadMessageIds, readMessageIds } = await session.withTransaction(async () => {
+        const conversation = await Conversation.findOne({ participants }).session(session).select(unreadPath);
         const unreadIds = conversation?.unreadCounts?.get(receiver_id) ?? [];
+        if (!conversation || !unreadIds.length) return { unreadMessageIds: [], readMessageIds: [] };
 
-        if (unreadIds.length > 0) {
+        let readIds = unreadIds;
+        if (throughMessageId) {
+          const boundary = await Message.findOne({
+            _id: throughMessageId,
+            $or: [
+              { sender_id: contactId, receiver_id },
+              { sender_id: receiver_id, receiver_id: contactId },
+            ],
+          }).session(session).select("createdAt");
+          if (!boundary) throw new Error("Message not found in this conversation");
+          const messages = await Message.find({
+            _id: { $in: unreadIds },
+            sender_id: contactId,
+            receiver_id,
+            $or: [
+              { createdAt: { $lt: boundary.createdAt } },
+              { createdAt: boundary.createdAt, _id: { $lte: boundary._id } },
+            ],
+          }).session(session).select("_id").lean();
+          readIds = messages.map(({ _id }) => _id);
+        }
+
+        if (readIds.length > 0) {
+          await Conversation.updateOne(
+            { _id: conversation._id },
+            { $pull: { [unreadPath]: { $in: readIds } } },
+            { session, timestamps: false },
+          );
           await Message.updateMany(
             {
-              _id: { $in: unreadIds },
+              _id: { $in: readIds },
+              sender_id: contactId,
               receiver_id,
               seen: { $ne: "seen" },
             },
@@ -49,22 +68,26 @@ export function seenAll(io: Server, socket: Socket) {
             { session },
           );
         }
+        const readMessageIds = readIds.map(String);
+        const read = new Set(readMessageIds);
+        return {
+          unreadMessageIds: unreadIds.map(String).filter((id) => !read.has(id)),
+          readMessageIds,
+        };
       });
 
       const readerDevices = userSocketIds.get(receiver_id);
       if (readerDevices?.size) {
-        io.to([...readerDevices]).emit("chatUnreadUpdated", { contactId: sender_id, unread: 0 });
+        io.to([...readerDevices]).emit("chatUnreadUpdated", {
+          contactId, unread: unreadMessageIds.length, unreadMessageIds, readMessageIds,
+        });
       }
-      const receiverSocket = userSocketIds.get(sender_id);
+      const senderDevices = userSocketIds.get(contactId);
       acknowledge?.({
-        seenAll: { success: true, allSeenOf: sender_id },
+        seenAll: { success: true, allSeenOf: contactId },
       });
-      if (receiverSocket) {
-        for (const socketId of receiverSocket) {
-          io.to(socketId).emit("allSeen", {
-            allSeenBy: receiver_id,
-          });
-        }
+      if (senderDevices?.size && readMessageIds.length) {
+        io.to([...senderDevices]).emit("allSeen", { allSeenBy: receiver_id, messageIds: readMessageIds });
       }
     } catch (error) {
       return acknowledge?.({

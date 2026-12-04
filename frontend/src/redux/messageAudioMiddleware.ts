@@ -22,7 +22,7 @@ export const messageAudioMiddleware: Middleware<{}, { chat: ReturnType<typeof Ch
     if (addReceiverMessage.match(action)) {
       const { data } = action.payload;
       const contact = chat.activeContacts.find(({ _id }) => _id === data.sender_id);
-      const duplicate = contact?.lastMessage._id === data._id ||
+      const duplicate = action.payload.alreadyReceived || contact?.lastMessage._id === data._id ||
         (selected?._id === data.sender_id && selected.messages.some(({ _id }) => _id === data._id));
       if (!duplicate && data.sender_id !== data.receiver_id && !chat.preferences?.[data.sender_id]?.muted) {
         playMessageSound(isOpen(data.sender_id) ? "receivedInChat" : "received");
@@ -43,7 +43,10 @@ export const messageAudioMiddleware: Middleware<{}, { chat: ReturnType<typeof Ch
         if (markSeen.match(action)) {
           return action.payload.receiver_id === selected._id && action.payload.msg_id === message._id;
         }
-        return markAllSeen.match(action) && action.payload === selected._id;
+        if (!markAllSeen.match(action)) return false;
+        if (typeof action.payload === "string") return action.payload === selected._id;
+        return action.payload.contactId === selected._id &&
+          (!action.payload.messageIds || action.payload.messageIds.includes(message._id));
       });
       if (newlyDelivered) playMessageSound("delivered");
     }

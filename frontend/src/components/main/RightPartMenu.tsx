@@ -4,6 +4,8 @@ import { clearSelectedContact, setSelectedFor } from "@/redux/slices/ChatSlice";
 import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import {
+  Archive,
+  ArchiveRestore,
   BookCopy,
   CircleX,
   ClockFading,
@@ -53,6 +55,11 @@ export default function RightPartMenu({
     else toast.error("Couldn’t export the chat. Try again.");
   };
 
+  const toggleArchive = async () => {
+    if (await settings.savePreference({ archived: !preference?.archived })) setOptions(false);
+    else toast.error(preference?.archived ? "Couldn’t unarchive the chat." : "Couldn’t archive the chat.");
+  };
+
   return (
     <ol
       id="rightpart-menu"
@@ -73,6 +80,7 @@ export default function RightPartMenu({
         },
         { name: "Disappearing messages", icon: ClockFading, disabled: true },
         { name: "Chat theme", icon: Palette, onclick: () => open("theme") },
+        { name: preference?.archived ? "Unarchive chat" : "Archive chat", icon: preference?.archived ? ArchiveRestore : Archive, onclick: toggleArchive, disabled: settings.savingPreference },
         { name: preference?.favorite ? "Remove from favorites" : "Add to favorites", icon: Heart, onclick: toggleFavorite, disabled: settings.savingPreference },
         { name: preference?.list ? "Edit chat list" : "Add to list", icon: BookCopy, onclick: () => open("list") },
         { name: settings.exporting ? "Exporting chat…" : "Export chat", icon: Download, onclick: exportChat, disabled: settings.exporting },
