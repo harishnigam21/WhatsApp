@@ -7,6 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { runInNewContext } = require("node:vm");
 const { deferred } = require("./support.cjs");
 const mongoose = require("../backend/node_modules/mongoose");
+const { createChatInvitation, invitationInviter } = require("../backend/utils/chatInvitation.ts");
 const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
 const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
 const { initializeSiteTheme } = require("../frontend/src/utils/siteTheme.ts");
@@ -18,6 +19,24 @@ const {
   updateChatPreference,
   updateChatUnread,
 } = require("../frontend/src/redux/slices/ChatSlice.ts");
+
+test("invitation links bind attribution to the verified recipient without disclosing their number", (t) => {
+  const previousSecret = process.env.REFRESH_TOKEN_KEY;
+  process.env.REFRESH_TOKEN_KEY = "fixture-referral-signing-secret";
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.REFRESH_TOKEN_KEY;
+    else process.env.REFRESH_TOKEN_KEY = previousSecret;
+  });
+  const inviter = String(new mongoose.Types.ObjectId());
+  const target = "+12025550101";
+  const token = createChatInvitation(inviter, target);
+  const claims = Buffer.from(token.split(".")[1], "base64url").toString("utf8");
+  assert.equal(claims.includes(target), false);
+  assert.equal(String(invitationInviter(token, target)), inviter);
+  assert.equal(invitationInviter(token, "+12025550102"), null);
+  assert.equal(invitationInviter(`${token}altered`, target), null);
+  assert.equal(String(invitationInviter(createChatInvitation(inviter), target)), inviter);
+});
 
 test("the initial site theme honors a saved choice before falling back to the device setting", () => {
   function readTheme(saved, deviceDark) {

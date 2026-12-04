@@ -1,9 +1,11 @@
 import express from "express";
 import jwtVerifier from "../middlewares/jwt/jwtVerifier";
 import { getChat } from "../controllers/Chat";
+import { issueChatInvitation } from "../controllers/ChatInvitations";
 import { getStarredMessages } from "../controllers/StarredMessages";
 import { deletePersonalChat, getChatPreferences, markAllChatsUnread, reportContact, updateChatPreference } from "../controllers/ChatPreferences";
 const router = express.Router();
+router.post("/invitations", jwtVerifier, issueChatInvitation);
 router.get("/starred-messages", jwtVerifier, getStarredMessages);
 router.get("/preferences", jwtVerifier, getChatPreferences);
 router.patch("/:id/preferences", jwtVerifier, updateChatPreference);

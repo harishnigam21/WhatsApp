@@ -10,6 +10,7 @@ const conversationSchema = new Schema(
       },
     ],
     hiddenFor: [Schema.Types.ObjectId],
+    invitedBy: { type: Schema.Types.ObjectId, ref: "users" },
     lastMessage: {
       type: Map,
       of: Schema.Types.ObjectId,

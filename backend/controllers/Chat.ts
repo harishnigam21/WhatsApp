@@ -7,6 +7,7 @@ import { userSocketIds } from "../socket/services/userSocketIds";
 import mongoose from "mongoose";
 import redisConnect from "../config/redis_connect";
 import Contacts from "../models/Contacts";
+import Conversation from "../models/Conversation";
 import { parseChatPage, encodeChatCursor } from "./chatPagination";
 
 const libraryViews = new Set(["media", "links", "docs", "starred", "pinned", "search"]);
@@ -174,6 +175,11 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       },
     ]);
     const [isInContact, messages] = await Promise.all([savedContact, messagePage]);
+    const isInviter = !cursor && !view && !isInContact && await Conversation.exists({
+      participants: [currentUserId, targetId].sort((a, b) => String(a).localeCompare(String(b))),
+      invitedBy: targetId,
+      hiddenFor: { $ne: currentUserId },
+    });
     const nextCursor = messages.length > limit ? encodeChatCursor(messages[limit - 1]) : null;
     if (nextCursor) messages.pop();
     messages.reverse();
@@ -182,7 +188,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       ? { messages, next: nextCursor }
       : {
           _id: user._id,
-          name: isInContact ? isInContact.name : user.fullPhone,
+          name: isInContact?.name || (isInviter ? user.name : null) || user.fullPhone,
           pic: isInContact ? user.pic : null,
           banner: isInContact ? user.banner : null,
           phone: user.phone,

@@ -12,13 +12,15 @@ import { getAuth } from "firebase-admin/auth";
 import redisConnect from "../config/redis_connect.js";
 import Contacts from "../models/Contacts.js";
 import { findChatListRows } from "./activeContactQuery.js";
+import Conversation from "../models/Conversation.js";
+import { invitationInviter } from "../utils/chatInvitation.js";
 interface RegistrationFiles {
   pic?: Express.Multer.File[];
   banner?: Express.Multer.File[];
 }
 export const newUser = async (req: Request, res: Response) => {
   try {
-    const { token, name, email, bio, phone, phoneCode } = req.body;
+    const { token, name, email, bio, phone, phoneCode, invitation } = req.body;
     const files = req.files as unknown as RegistrationFiles;
     const pic = files?.pic?.[0] || null;
     const banner = files?.banner?.[0] || null;
@@ -81,7 +83,7 @@ export const newUser = async (req: Request, res: Response) => {
       });
       bannerUrl = upload.secure_url;
     }
-    await User.create({
+    const profile = {
       fid: uid,
       name,
       email,
@@ -91,7 +93,23 @@ export const newUser = async (req: Request, res: Response) => {
       fullPhone: phoneCode + phone,
       pic: picUrl,
       banner: bannerUrl,
-    });
+    };
+    const inviterId = invitationInviter(invitation, phoneNumber);
+    if (inviterId) {
+      await mongoose.connection.transaction(async (session) => {
+        const inviter = await User.exists({ _id: inviterId }).session(session);
+        const [newUser] = await User.create([profile], { session });
+        if (!inviter) return;
+        const participants = [inviterId, newUser._id].sort((a, b) => String(a).localeCompare(String(b)));
+        await Conversation.create([{
+          participants,
+          invitedBy: inviterId,
+          hiddenFor: [inviterId],
+        }], { session });
+      });
+    } else {
+      await User.create(profile);
+    }
     return res.status(201).json({ message: "Welcome!", tk: token });
   } catch (error) {
     getServerError(res, error, "newUser Controller", "Failed to Verify OTP");
@@ -297,9 +315,9 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
           _id: populatedContact._id.toString(),
           fullPhone: populatedContact.fullPhone,
           lastSeen: populatedContact.lastSeen,
-          name: savedContact
-            ? savedContact.name || populatedContact.fullPhone
-            : populatedContact.fullPhone,
+          name: savedContact?.name ||
+            (row.invitedBy?.equals(populatedContact._id) ? populatedContact.name : undefined) ||
+            populatedContact.fullPhone,
           pic: savedContact ? populatedContact.pic || null : null,
         };
       }

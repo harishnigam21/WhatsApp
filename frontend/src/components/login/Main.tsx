@@ -19,7 +19,7 @@ import { useAppDispatch } from "@/redux/Store";
 import { useRouter } from "next/navigation";
 import { FirebaseError } from "firebase/app";
 
-export default function Main({ locked = false }: { locked?: boolean }) {
+export default function Main({ locked = false, invitation }: { locked?: boolean; invitation?: string }) {
   const [sendOTPLoading, setSendOTPLoading] = useState<boolean>(false);
   const otpSending = useRef(false);
   const resendAfter = useRef(0);
@@ -165,6 +165,7 @@ export default function Main({ locked = false }: { locked?: boolean }) {
       return;
     }
     formData.append("token", stoken);
+    if (invitation) formData.append("invitation", invitation);
     formData.append("name", Name);
     formData.append("email", Email);
     mobileNumber && formData.append("phone", mobileNumber);

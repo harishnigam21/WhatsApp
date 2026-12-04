@@ -39,7 +39,8 @@ async function handler(
     ];
     const isPublicRoute =
       path[0] === "api" &&
-      (publicRoutes.includes(path[1]) || publicRoutes.includes(path[2]));
+      (publicRoutes.includes(path[1]) || publicRoutes.includes(path[2]) ||
+        (req.method === "POST" && path.length === 3 && path[1] === "users" && path[2] === "new"));
     if (!accessToken && !isPublicRoute) {
       return Response.json({ message: "Unauthorized" }, {
         status: 401,

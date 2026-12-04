@@ -9,6 +9,7 @@ import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { ArrowLeft, Copy, MessageSquare, Share2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import useApi from "@/hooks/useApi";
 
 export interface InviteRecipient {
   name?: string;
@@ -66,16 +67,19 @@ function InviteIllustration() {
   );
 }
 
-function invitationUrl(origin: string) {
+function invitationUrl(origin: string, token: string) {
+  let appOrigin = origin;
   try {
     const url = new URL(process.env.NEXT_PUBLIC_APP_ORIGIN || origin);
     if (url.protocol === "http:" || url.protocol === "https:") {
-      return new URL("/login", url.origin).href;
+      appOrigin = url.origin;
     }
   } catch {
     // Fall back to the current web app if deployment configuration is missing or invalid.
   }
-  return new URL("/login", origin).href;
+  const url = new URL("/login", appOrigin);
+  url.searchParams.set("invite", token);
+  return url.href;
 }
 
 export default function InviteContact({
@@ -83,24 +87,41 @@ export default function InviteContact({
 }: {
   recipient?: InviteRecipient | null;
 }) {
-  const [link, setLink] = useState("");
+  const [issued, setIssued] = useState<{ phone: string; url: string } | null>(null);
+  const [issueFailed, setIssueFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [canShare, setCanShare] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [showCopyField, setShowCopyField] = useState(false);
   const visible = useAppSelector((store) => store.layout.mainLayout.rightpart);
   const dispatch = useAppDispatch();
   const router = useRouter();
+  const { sendRequest } = useApi<{ token: string }>();
+  const phone = recipient?.fullPhone?.replace(/[\s()-]/g, "") ?? "";
+  const smsNumber = /^\+[1-9]\d{6,14}$/.test(phone) ? phone : "";
+  const link = issued?.phone === smsNumber ? issued.url : "";
 
   useEffect(() => {
-    setLink(invitationUrl(window.location.origin));
     setCanShare(typeof navigator.share === "function");
   }, []);
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void sendRequest("api/chat/invitations", "POST", smsNumber ? { phone: smsNumber } : {}).then((result) => {
+      if (!active) return;
+      if (!result.success || !result.data?.token) {
+        setIssueFailed(true);
+        return;
+      }
+      setIssueFailed(false);
+      setIssued({ phone: smsNumber, url: invitationUrl(window.location.origin, result.data.token) });
+    });
+    return () => { active = false; };
+  }, [attempt, sendRequest, smsNumber, visible]);
 
   const appName = process.env.NEXT_PUBLIC_PROJECT_NAME || "the chat app";
   const label =
     recipient?.name?.trim() || recipient?.fullPhone || "this contact";
-  const phone = recipient?.fullPhone?.replace(/[\s()-]/g, "") ?? "";
-  const smsNumber = /^\+[1-9]\d{6,14}$/.test(phone) ? phone : "";
   const message = `Join me on ${appName}: ${link}`;
   const localLink =
     link && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(link).hostname);
@@ -162,6 +183,12 @@ export default function InviteContact({
           )}
         </div>
         <div className="grid gap-2">
+          {!link && (issueFailed ? (
+            <button type="button" className="text-sm font-semibold text-pri" onClick={() => {
+              setIssueFailed(false);
+              setAttempt((value) => value + 1);
+            }}>Couldn’t create an invitation. Retry</button>
+          ) : <p role="status" className="text-sm text-txsec">Preparing invitation…</p>)}
           {smsNumber && link && (
             <a
               href={`sms:${smsNumber}?body=${encodeURIComponent(message)}`}

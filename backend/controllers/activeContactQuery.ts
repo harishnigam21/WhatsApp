@@ -7,6 +7,7 @@ import User from "../models/User.js";
 interface ChatListRow {
   contact?: {
     _id: Types.ObjectId;
+    name?: string;
     fullPhone: string;
     pic: string | null;
     lastSeen?: Date;
@@ -15,6 +16,7 @@ interface ChatListRow {
   lastMessage?: IMessage;
   unread: number;
   updatedAt: Date;
+  invitedBy?: Types.ObjectId;
 }
 
 export function findChatListRows(userId: Types.ObjectId) {
@@ -27,6 +29,7 @@ export function findChatListRows(userId: Types.ObjectId) {
         lastMessageId: `$lastMessage.${userId}`,
         unread: { $size: { $ifNull: [`$unreadCounts.${userId}`, []] } },
         updatedAt: 1,
+        invitedBy: 1,
       },
     },
     {
@@ -34,7 +37,7 @@ export function findChatListRows(userId: Types.ObjectId) {
         from: User.collection.name,
         localField: "contactIds",
         foreignField: "_id",
-        pipeline: [{ $project: { fullPhone: 1, pic: 1, lastSeen: 1 } }],
+        pipeline: [{ $project: { name: 1, fullPhone: 1, pic: 1, lastSeen: 1 } }],
         as: "contacts",
       },
     },
@@ -69,6 +72,7 @@ export function findChatListRows(userId: Types.ObjectId) {
         lastMessage: { $arrayElemAt: ["$lastMessages", 0] },
         unread: 1,
         updatedAt: 1,
+        invitedBy: 1,
       },
     },
   ]);
