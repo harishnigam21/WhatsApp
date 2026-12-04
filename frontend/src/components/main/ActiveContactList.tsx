@@ -4,7 +4,7 @@ import {
 } from "@/redux/slices/ChatSlice";
 import { User } from "@/redux/slices/UserSlice";
 import { shortTimestamp } from "@/utils/dateFormats";
-import { Check, CheckCheck, ChevronDown, Paperclip } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, Paperclip, Pin } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useState } from "react";
@@ -16,10 +16,14 @@ function ActiveContactList({
   item,
   user,
   archived,
+  selected,
+  onSelect,
 }: {
   item: ActiveContact;
   user: User | null;
   archived: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
 }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -27,6 +31,7 @@ function ActiveContactList({
   const selectedContactID = useAppSelector(
     (store) => store.chat.selectedContact?._id,
   );
+  const preference = useAppSelector((store) => store.chat.preferences?.[item._id]);
   const menuTriggerId = `chat-options-${item._id}`;
   const isSelected = selectedContactID === item._id;
 
@@ -34,20 +39,24 @@ function ActiveContactList({
 
   const hasAttachments = (item.lastMessage.attachments?.length ?? 0) > 0;
 
-  const isUnread = item.unread > 0;
+  const isUnread = item.unread > 0 || preference?.markedUnread;
 
   const handleClick = useCallback(() => {
+    if (onSelect) {
+      onSelect();
+      return;
+    }
     dispatch(setSelectedContactLoading(true));
     router.push(`/c=${item._id}`);
-  }, [dispatch, router, item._id]);
+  }, [dispatch, router, item._id, onSelect]);
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
-      setOptions((prev) => !prev);
+      if (!onSelect) setOptions((prev) => !prev);
     },
-    [],
+    [onSelect],
   );
 
   const handleOptionsClick = useCallback(
@@ -65,8 +74,9 @@ function ActiveContactList({
       onContextMenu={handleContextMenu}
     >
       <div
-        className={`group flex cursor-pointer gap-3 rounded-xl px-2.5 py-3 transition-colors ${options || isSelected ? "bg-chat-selection" : "hover:bg-bgsec active:bg-bgsec"}`}
+        className={`group flex cursor-pointer gap-3 rounded-xl px-2.5 py-3 transition-colors ${(options && !onSelect) || selected || isSelected ? "bg-chat-selection" : "hover:bg-bgsec active:bg-bgsec"}`}
       >
+        {onSelect && <input type="checkbox" checked={selected ?? false} aria-label={`Select chat with ${item.name}`} className="size-4 shrink-0 self-center accent-pri" onClick={(event) => event.stopPropagation()} onChange={onSelect} />}
         <div className="min-w-12 min-h-12 max-w-12 max-h-12 flex justify-center items-center rounded-full self-center border overflow-hidden">
           {item?.pic ? (
             <Image
@@ -120,12 +130,14 @@ function ActiveContactList({
             {shortTimestamp(item.lastMessage.createdAt)}
           </small>
           <div className="flex items-center self-end gap-2">
-            {isUnread && (
+            {preference?.pinned && <Pin size={13} className="text-txsec" aria-label="Pinned" />}
+            {item.unread > 0 && (
               <div className="size-5 rounded-full flex justify-center items-center p-1 bg-pri font-bold text-on-pri">
                 <small>{item.unread}</small>
               </div>
             )}
-            <div className="relative flex items-center">
+            {item.unread === 0 && preference?.markedUnread && <span className="size-2.5 rounded-full bg-pri"><span className="sr-only">Marked unread</span></span>}
+            {!onSelect && <div className="relative flex items-center">
               <button
                 id={menuTriggerId}
                 type="button"
@@ -145,7 +157,7 @@ function ActiveContactList({
                   setOptions={setOptions}
                 />
               )}
-            </div>
+            </div>}
           </div>
         </div>
       </div>

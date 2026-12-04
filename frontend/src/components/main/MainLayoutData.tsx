@@ -9,6 +9,7 @@ import { setMainLoader } from "@/redux/slices/LayoutSlice";
 import { setLoginStatus, setUser, User } from "@/redux/slices/UserSlice";
 import { store, useAppDispatch, useAppSelector } from "@/redux/Store";
 import useApi from "@/hooks/useApi";
+import { useChatSessionEndListener } from "@/hooks/useEndChatSession";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 export default function MainLayoutData({
@@ -16,6 +17,7 @@ export default function MainLayoutData({
 }: {
   dataUser: User | null;
 }) {
+  useChatSessionEndListener();
   const dispatch = useAppDispatch();
   const router = useRouter();
   const connected = useAppSelector((state) => state.socket.isConnected);

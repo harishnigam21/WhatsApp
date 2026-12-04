@@ -76,6 +76,7 @@ const messageSchema = new mongoose.Schema(
 export type IMessage = InferSchemaType<typeof messageSchema>;
 messageSchema.index({ createdAt: 1 });
 messageSchema.index({ sender_id: 1, receiver_id: 1, createdAt: -1, _id: -1 });
+messageSchema.index({ starred: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ sender_id: 1, clientMessageId: 1 }, {
   unique: true, partialFilterExpression: { clientMessageId: { $type: "string" } },
 });

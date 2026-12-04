@@ -44,6 +44,8 @@ export interface ActiveContact {
 export interface ChatPreference {
   contactId: string;
   archived?: boolean;
+  pinned?: boolean;
+  markedUnread?: boolean;
   muted: boolean;
   favorite: boolean;
   restricted: boolean;

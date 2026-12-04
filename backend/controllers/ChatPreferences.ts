@@ -8,16 +8,21 @@ import { io, userSocketIds } from "../server";
 import type { AuthRequest } from "../types/AuthRequest";
 import { getServerError } from "../utils/serverError";
 
-const fields = "contactId archived muted favorite restricted blocked theme list";
+const fields = "contactId archived pinned markedUnread muted favorite restricted blocked theme list";
 
-function withArchiveDefault<T extends { archived?: boolean }>(preference: T) {
-  return { ...preference, archived: preference.archived ?? false };
+function withPreferenceDefaults<T extends { archived?: boolean; pinned?: boolean; markedUnread?: boolean }>(preference: T) {
+  return {
+    ...preference,
+    archived: preference.archived ?? false,
+    pinned: preference.pinned ?? false,
+    markedUnread: preference.markedUnread ?? false,
+  };
 }
 
 export async function getChatPreferences(req: AuthRequest, res: Response) {
   try {
     const preferences = await ChatPreference.find({ owner: req.user!._id }).select(fields).lean();
-    return res.json(preferences.map(withArchiveDefault));
+    return res.json(preferences.map(withPreferenceDefaults));
   } catch (error) {
     return getServerError(res, error, "getChatPreferences");
   }
@@ -29,9 +34,11 @@ export async function updateChatPreference(req: AuthRequest, res: Response) {
   if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id)) {
     return res.status(400).json({ message: "Invalid contact" });
   }
-  const { archived, muted, favorite, restricted, blocked, theme, list } = req.body ?? {};
+  const { archived, pinned, markedUnread, muted, favorite, restricted, blocked, theme, list } = req.body ?? {};
   const changes = {
     ...(typeof archived === "boolean" ? { archived } : {}),
+    ...(typeof pinned === "boolean" ? { pinned } : {}),
+    ...(typeof markedUnread === "boolean" ? { markedUnread } : {}),
     ...(typeof muted === "boolean" ? { muted } : {}),
     ...(typeof favorite === "boolean" ? { favorite } : {}),
     ...(typeof restricted === "boolean" ? { restricted } : {}),
@@ -47,12 +54,57 @@ export async function updateChatPreference(req: AuthRequest, res: Response) {
       $set: changes,
       $setOnInsert: { owner, contactId },
     }, { upsert: true, returnDocument: "after" }).select(fields).lean().orFail();
-    const updatedPreference = withArchiveDefault(preference);
+    const updatedPreference = withPreferenceDefaults(preference);
     const devices = userSocketIds.get(owner);
     if (devices?.size) io.to([...devices]).emit("chatPreferenceUpdated", updatedPreference);
     return res.json(updatedPreference);
   } catch (error) {
     return getServerError(res, error, "updateChatPreference");
+  }
+}
+
+export async function markAllChatsUnread(req: AuthRequest, res: Response) {
+  const owner = new mongoose.Types.ObjectId(req.user!._id);
+  try {
+    const updated = await mongoose.connection.transaction(async (session) => {
+      const conversations = await Conversation.find({
+        participants: owner,
+        hiddenFor: { $ne: owner },
+      }).select("participants").session(session).lean();
+      const contacts = new Set<string>();
+      for (const { participants } of conversations) {
+        const [contact] = participants.filter((id) => !owner.equals(id));
+        contacts.add(String(contact ?? owner));
+      }
+      if (!contacts.size) return [];
+
+      const existing = await ChatPreference.find({ owner, contactId: { $in: [...contacts] } })
+        .select("contactId archived restricted markedUnread").session(session).lean();
+      for (const { contactId, archived, restricted, markedUnread } of existing) {
+        if (archived || restricted || markedUnread) contacts.delete(String(contactId));
+      }
+      if (!contacts.size) return [];
+
+      const operations = [...contacts].map((id) => ({
+        updateOne: {
+          filter: { _id: `${owner}:${id}` },
+          update: { $set: { markedUnread: true }, $setOnInsert: { owner, contactId: new mongoose.Types.ObjectId(id) } },
+          upsert: true,
+        },
+      }));
+      await ChatPreference.bulkWrite(operations, { session });
+      const preferences = await ChatPreference.find({ owner, contactId: { $in: [...contacts] } })
+        .select(fields).session(session).lean();
+      return preferences.map(withPreferenceDefaults);
+    });
+    const devices = userSocketIds.get(String(owner));
+    if (devices?.size && updated.length) {
+      const room = io.to([...devices]);
+      for (const preference of updated) room.emit("chatPreferenceUpdated", preference);
+    }
+    return res.json(updated);
+  } catch (error) {
+    return getServerError(res, error, "markAllChatsUnread");
   }
 }
 
@@ -77,15 +129,18 @@ export async function deletePersonalChat(req: AuthRequest, res: Response) {
         $unset: { [`lastMessage.${owner}`]: "", [`unreadCounts.${owner}`]: "" },
       }, { session, timestamps: false });
       return ChatPreference.findOneAndUpdate(
-        { _id: `${owner}:${contactId}`, archived: true },
-        { $set: { archived: false } },
+        {
+          _id: `${owner}:${contactId}`,
+          $or: [{ archived: true }, { pinned: true }, { markedUnread: true }],
+        },
+        { $set: { archived: false, pinned: false, markedUnread: false } },
         { session, returnDocument: "after" },
       ).select(fields).lean();
     });
     const devices = userSocketIds.get(owner);
     if (devices?.size) {
       io.to([...devices]).emit("chatChanged", { contactId });
-      if (preference) io.to([...devices]).emit("chatPreferenceUpdated", withArchiveDefault(preference));
+      if (preference) io.to([...devices]).emit("chatPreferenceUpdated", withPreferenceDefaults(preference));
     }
     return res.json({ success: true });
   } catch (error) {

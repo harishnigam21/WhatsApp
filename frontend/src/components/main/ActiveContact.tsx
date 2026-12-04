@@ -2,18 +2,23 @@ import {
   Archive,
   ArrowLeft,
   EllipsisVertical,
+  Heart,
   LockKeyhole,
   PanelLeftOpen,
-  Plus,
+  Pin,
   Search,
 } from "lucide-react";
 import ActiveContactList from "./ActiveContactList";
 import { BiSolidCommentAdd } from "react-icons/bi";
 import LeftPartMenu from "./LeftPartMenu";
 import { useMemo, useState } from "react";
-import { useAppSelector } from "@/redux/Store";
+import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { useContactSearch } from "@/hooks/useContactSearch";
-import { ActiveContact as AContact } from "@/redux/slices/ChatSlice";
+import { updateChatPreference, type ActiveContact as AContact, type ChatPreference } from "@/redux/slices/ChatSlice";
+import useApi from "@/hooks/useApi";
+import { useEndChatSession } from "@/hooks/useEndChatSession";
+import GlobalStarredMessages from "./GlobalStarredMessages";
+import toast from "react-hot-toast";
 
 export default function ActiveContact({
   options,
@@ -38,8 +43,15 @@ export default function ActiveContact({
     rightpart: boolean;
   };
 }) {
-  const [filterSelected, setFiterSelected] = useState<string>("all");
+  const [filterSelected, setFilterSelected] = useState("all");
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [starredOpen, setStarredOpen] = useState(false);
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [applying, setApplying] = useState(false);
+  const dispatch = useAppDispatch();
+  const { sendRequest: saveChat } = useApi<ChatPreference>();
+  const { sendRequest: markAll } = useApi<ChatPreference[]>();
+  const { endSession, ending } = useEndChatSession();
   const { activeContacts, preferences } = useAppSelector((store) => store.chat);
   const sortedContacts = useMemo(() => {
     const messageTime = ({ lastMessage }: AContact) => new Date(lastMessage.createdAt).getTime() || 0;
@@ -49,22 +61,87 @@ export default function ActiveContact({
     useContactSearch<AContact>(sortedContacts);
   const user = useAppSelector((store) => store.user.userInfo);
   const listNames = [...new Set(Object.values(preferences ?? {}).map(({ list }) => list).filter(Boolean))];
-  const archivedUnread = activeContacts.reduce((count, item) =>
-    preferences?.[item._id]?.archived ? count + item.unread : count, 0);
+  const archivedChats = activeContacts.filter(({ _id }) => preferences?.[_id]?.archived);
+  const archivedUnread = archivedChats.reduce((count, item) => count + item.unread, 0);
+  const archivedMarkedUnread = archivedChats.some(({ _id }) => preferences?.[_id]?.markedUnread);
+  const mainChats = activeContacts.filter(({ _id }) => !preferences?.[_id]?.archived && !preferences?.[_id]?.restricted);
+  const hasFavorites = mainChats.some(({ _id }) => preferences?.[_id]?.favorite);
+  const hasPinned = mainChats.some(({ _id }) => preferences?.[_id]?.pinned);
+  const filter = (!hasFavorites && filterSelected === "favorites") || (!hasPinned && filterSelected === "pinned") ? "all" : filterSelected;
   const openArchive = (open: boolean) => {
     setSearch("");
+    setSelection(null);
     setArchiveOpen(open);
   };
   const shownContacts = (search.trim() ? filteredContacts : sortedContacts).filter((item) => {
     const archived = Boolean(preferences?.[item._id]?.archived);
     if (archiveOpen || archived) return archiveOpen && archived;
-    if (filterSelected === "restricted") return preferences?.[item._id]?.restricted;
+    if (filter === "restricted") return preferences?.[item._id]?.restricted;
     if (preferences?.[item._id]?.restricted) return false;
-    if (filterSelected === "unread") return item.unread > 0;
-    if (filterSelected === "favorites") return preferences?.[item._id]?.favorite;
-    if (filterSelected.startsWith("list:")) return preferences?.[item._id]?.list === filterSelected.slice(5);
-    return filterSelected === "all";
+    if (filter === "unread") return item.unread > 0 || preferences?.[item._id]?.markedUnread;
+    if (filter === "favorites") return preferences?.[item._id]?.favorite;
+    if (filter === "pinned") return preferences?.[item._id]?.pinned;
+    if (filter.startsWith("list:")) return preferences?.[item._id]?.list === filter.slice(5);
+    return filter === "all";
   });
+  const showSections = !archiveOpen && filter === "all";
+  const pinnedChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.pinned) : [];
+  const favoriteChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : [];
+  const otherChats = showSections ? shownContacts.filter(({ _id }) => !preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : shownContacts;
+
+  const markAllUnread = async () => {
+    setOptions(false);
+    setApplying(true);
+    try {
+      const response = await markAll("api/chat/preferences/mark-all-unread", "PATCH");
+      if (!response.success || !Array.isArray(response.data)) {
+        toast.error("Couldn't mark chats as unread.");
+        return;
+      }
+      response.data.forEach((preference) => dispatch(updateChatPreference(preference)));
+      if (response.data.length) toast.success("Chats marked as unread");
+      else toast("No chats needed an unread marker.");
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const applySelection = async (changes: Pick<ChatPreference, "archived" | "markedUnread">) => {
+    if (!selection?.size || applying) return;
+    const ids = [...selection];
+    setApplying(true);
+    try {
+      const results = await Promise.all(ids.map(async (id) => {
+        const response = await saveChat(`api/chat/${id}/preferences`, "PATCH", changes);
+        if (!response.success || !response.data) return id;
+        dispatch(updateChatPreference(response.data));
+        return null;
+      }));
+      const failed = results.filter((id): id is string => id !== null);
+      setSelection(failed.length ? new Set(failed) : null);
+      if (failed.length) toast.error("Some chats couldn't be updated.");
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const renderChat = (item: AContact) => (
+    <ActiveContactList
+      key={item._id}
+      item={item}
+      user={user}
+      archived={archiveOpen}
+      selected={selection?.has(item._id)}
+      onSelect={selection === null ? undefined : () => setSelection((current) => {
+        if (!current || applying) return current;
+        const next = new Set(current);
+        if (!next.delete(item._id)) next.add(item._id);
+        return next;
+      })}
+    />
+  );
+
+  if (starredOpen) return <GlobalStarredMessages onBack={() => setStarredOpen(false)} />;
   return (
     <article className="flex flex-col absolute top-0 left-0 w-full h-full z-10 bg-chat-list">
       {/* heading */}
@@ -93,16 +170,28 @@ export default function ActiveContact({
         </div>
         <div className="flex flex-nowrap items-center gap-2">
           <div className="relative">
-            <div
+            <button
+              type="button"
               id="leftellipsis"
+              aria-label="Chat list menu"
+              aria-expanded={options}
               onClick={() => {
                 setOptions((prev) => !prev);
               }}
               className="hover:bg-borderhl/30 active:bg-borderhl/30 rounded-full p-2.5 cursor-pointer"
             >
               <EllipsisVertical size={20} strokeWidth={3} className="" />
-            </div>
-            {options && <LeftPartMenu setOptions={setOptions} />}
+            </button>
+            {options && <LeftPartMenu
+              setOptions={setOptions}
+              onStarred={() => { setStarredOpen(true); setOptions(false); }}
+              onSelect={() => { setSelection(new Set()); setOptions(false); }}
+              onMarkUnread={() => void markAllUnread()}
+              onEndSession={(mode) => void endSession(mode).then((success) => {
+                if (!success) toast.error("Couldn't end this session. Try again.");
+              })}
+              busy={applying || ending}
+            />}
           </div>
           <div
             className="p-2 cursor-pointer bg-pri rounded-full"
@@ -141,31 +230,37 @@ export default function ActiveContact({
           {[
             { name: "All", key: "all" },
             { name: "Unread", key: "unread" },
-            { name: "Favorites", key: "favorites" },
-            { name: "Groups", key: "Groups" },
+            ...(hasFavorites ? [{ name: "Favorites", key: "favorites" }] : []),
+            ...(hasPinned ? [{ name: "Pinned", key: "pinned" }] : []),
             ...(Object.values(preferences ?? {}).some(({ restricted }) => restricted) ? [{ name: "Restricted", key: "restricted" }] : []),
             ...listNames.map((name) => ({ name, key: `list:${name}` })),
-          ].map((item, i) => (
+          ].map((item) => (
             <button
-              key={`leftpart/filter/${i}`}
-              className={`${item.key === filterSelected ? "bg-pri/20" : "hover:bg-bgsec active:bg-bgsec"} bg-bgsec/50 text-txpri/75 rounded-full py-1 px-3 border border-borderhl/40 text-sm font-medium cursor-pointer transition-all`}
+              key={item.key}
+              type="button"
+              aria-pressed={filter === item.key}
+              className={`${item.key === filter ? "bg-pri/20" : "hover:bg-bgsec active:bg-bgsec"} bg-bgsec/50 text-txpri/75 rounded-full py-1 px-3 border border-borderhl/40 text-sm font-medium cursor-pointer transition-all`}
               onClick={() => {
-                setFiterSelected(item.key);
+                setFilterSelected(item.key);
+                setSelection(null);
               }}
             >
               {item.name}
             </button>
           ))}
-          <button
-            className={` bg-bgsec/50 text-txpri/75 rounded-full p-1 border border-borderhl/40 text-sm font-medium cursor-pointer hover:bg-bgsec active:bg-bgsec transition-all`}
-          >
-            <Plus size={18} />
-          </button>
         </div>}
       </div>
+      {selection && (
+        <div className="flex flex-wrap items-center gap-2 px-5 py-3 text-sm">
+          <span className="mr-auto font-semibold">{selection.size} selected</span>
+          <button type="button" disabled={!selection.size || applying} onClick={() => void applySelection({ archived: !archiveOpen })} className="rounded-lg bg-bgsec px-2.5 py-1.5 text-pri disabled:opacity-50">{archiveOpen ? "Unarchive" : "Archive"}</button>
+          <button type="button" disabled={!selection.size || applying} onClick={() => void applySelection({ markedUnread: true })} className="rounded-lg bg-bgsec px-2.5 py-1.5 text-pri disabled:opacity-50">Mark unread</button>
+          <button type="button" disabled={applying} onClick={() => setSelection(null)} className="rounded-lg px-2 py-1.5 text-txsec">Done</button>
+        </div>
+      )}
       {/*Achive && chatting users */}
       <div className="w-full h-full flex flex-col overflow-y-auto scrollbar-thin scrollbar-thumb-borderhl">
-        {!archiveOpen && (
+        {!archiveOpen && archivedChats.length > 0 && (
           <div className="my-3 w-full px-2 text-txpri/75">
             <button type="button" onClick={() => openArchive(true)} className="flex w-full items-center gap-4 rounded-xl px-6 py-3 text-left hover:bg-bgsec active:bg-bgsec">
               <Archive size={20} aria-hidden />
@@ -175,19 +270,18 @@ export default function ActiveContact({
                   {archivedUnread}<span className="sr-only"> unread messages</span>
                 </span>
               )}
+              {!archivedUnread && archivedMarkedUnread && <span className="size-2 rounded-full bg-pri"><span className="sr-only">Unread chats</span></span>}
             </button>
           </div>
         )}
         {archiveOpen && <p className="px-5 py-4 text-sm text-txsec">Chats stay archived when new messages arrive.</p>}
         {shownContacts.length > 0 ? (
-          shownContacts.map((item) => (
-            <ActiveContactList
-              key={item._id}
-              item={item}
-              user={user}
-              archived={archiveOpen}
-            />
-          ))
+          <>
+            {pinnedChats.length > 0 && <section aria-label="Pinned chats"><h4 className="flex items-center gap-2 px-5 pt-4 pb-1 text-xs font-semibold text-txsec"><Pin size={14} aria-hidden /> Pinned</h4>{pinnedChats.map(renderChat)}</section>}
+            {favoriteChats.length > 0 && <section aria-label="Favorite chats"><h4 className="flex items-center gap-2 px-5 pt-4 pb-1 text-xs font-semibold text-txsec"><Heart size={14} aria-hidden /> Favorites</h4>{favoriteChats.map(renderChat)}</section>}
+            {(pinnedChats.length > 0 || favoriteChats.length > 0) && otherChats.length > 0 && <h4 className="px-5 pt-4 pb-1 text-xs font-semibold text-txsec">Other chats</h4>}
+            {otherChats.map(renderChat)}
+          </>
         ) : (
           <div className="grow w-full h-full flex items-center justify-center text-txpri/70">
             {archiveOpen ? (search.trim() ? "No archived chats match your search." : "No archived chats yet.") : "No chats"}

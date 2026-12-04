@@ -73,12 +73,24 @@ test("archived conversations retain unread counts across deliveries, opening, an
   assert.equal(state.preferences[peer._id].archived, false);
 });
 
-test("archive preferences apply to the signed-in account and sync only to that account's devices", async (t) => {
+test("chat preferences and bulk unread apply only to the signed-in account", async (t) => {
   const owner = new mongoose.Types.ObjectId().toString();
   const peer = new mongoose.Types.ObjectId().toString();
+  const other = new mongoose.Types.ObjectId().toString();
   const events = [];
   let query;
   let update;
+  let visibleChatsQuery;
+  let unreadWrites;
+  const session = {};
+  const findResult = (rows) => ({
+    lean: async () => rows,
+    session: (actualSession) => {
+      assert.equal(actualSession, session);
+      return { lean: async () => rows };
+    },
+  });
+  t.mock.method(mongoose.connection, "transaction", (work) => work(session));
   const originalLoad = Module._load;
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (parent?.filename.endsWith("ChatPreferences.ts")) {
@@ -86,10 +98,25 @@ test("archive preferences apply to the signed-in account and sync only to that a
         userSocketIds: new Map([[owner, new Set(["owner-device"])], [peer, new Set(["peer-device"])]]),
         io: { to: (devices) => ({ emit: (event, payload) => events.push({ devices, event, payload }) }) },
       };
+      if (name === "../models/Conversation") return {
+        find: (filter) => {
+          visibleChatsQuery = filter;
+          return { select: () => findResult([
+            { participants: [owner, peer] },
+            { participants: [owner, other] },
+          ]) };
+        },
+      };
       if (name === "../models/ChatPreference") return {
         find: (filter) => {
           query = filter;
-          return { select: () => ({ lean: async () => [{ contactId: peer, favorite: true }] }) };
+          return { select: () => findResult(unreadWrites
+            ? [{ contactId: other, markedUnread: true }]
+            : [{ contactId: peer, favorite: true, ...filter.contactId && { archived: true } }]) };
+        },
+        bulkWrite: async (operations, options) => {
+          assert.equal(options.session, session);
+          unreadWrites = operations;
         },
         findByIdAndUpdate: (id, changes) => {
           update = { id, changes };
@@ -100,15 +127,23 @@ test("archive preferences apply to the signed-in account and sync only to that a
     return originalLoad.call(this, name, parent, ...args);
   });
 
-  const { getChatPreferences, updateChatPreference: patch } = require("../backend/controllers/ChatPreferences.ts");
+  const { getChatPreferences, markAllChatsUnread, updateChatPreference: patch } = require("../backend/controllers/ChatPreferences.ts");
   const response = { json(body) { this.body = body; } };
   const request = { user: { _id: owner }, params: { id: peer }, body: { archived: true, owner: peer } };
   await getChatPreferences(request, response);
   assert.deepEqual(query, { owner });
-  assert.deepEqual(response.body, [{ contactId: peer, favorite: true, archived: false }]);
+  assert.deepEqual(response.body, [{ contactId: peer, favorite: true, archived: false, pinned: false, markedUnread: false }]);
   await patch(request, response);
   assert.deepEqual(update, { id: `${owner}:${peer}`, changes: { $set: { archived: true }, $setOnInsert: { owner, contactId: peer } } });
   assert.deepEqual(events, [{ devices: ["owner-device"], event: "chatPreferenceUpdated", payload: response.body }]);
+
+  await markAllChatsUnread(request, response);
+  assert.equal(String(visibleChatsQuery.participants), owner);
+  assert.equal(String(visibleChatsQuery.hiddenFor.$ne), owner);
+  assert.deepEqual(unreadWrites.map(({ updateOne }) => updateOne.filter._id), [`${owner}:${other}`]);
+  assert.deepEqual(unreadWrites[0].updateOne.update.$set, { markedUnread: true });
+  assert.deepEqual(response.body, [{ contactId: other, archived: false, pinned: false, markedUnread: true }]);
+  assert.deepEqual(events.at(-1), { devices: ["owner-device"], event: "chatPreferenceUpdated", payload: response.body[0] });
 });
 
 test("reading a conversation leaves newer arrivals unread and receipts only the messages cleared", async (t) => {

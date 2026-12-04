@@ -5,6 +5,8 @@ const schema = new Schema({
   owner: { type: Schema.Types.ObjectId, required: true, index: true },
   contactId: { type: Schema.Types.ObjectId, required: true },
   archived: { type: Boolean, default: false },
+  pinned: { type: Boolean, default: false },
+  markedUnread: { type: Boolean, default: false },
   muted: { type: Boolean, default: false },
   favorite: { type: Boolean, default: false },
   restricted: { type: Boolean, default: false },

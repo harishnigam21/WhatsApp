@@ -220,6 +220,24 @@ const handleClearCookies = (res: Response) => {
   res.clearCookie("actk", clearCookieOptions);
 };
 
+export const handleLogout = async (req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  if (req.get("X-Chat-Session-End") !== "1") {
+    return res.status(403).json({ message: "Invalid sign-out request." });
+  }
+
+  try {
+    const refreshToken = req.cookies?.jwt;
+    if (typeof refreshToken === "string" && refreshToken.includes(".")) {
+      await User.updateOne({ refreshToken }, { $unset: { refreshToken: "" } });
+    }
+    handleClearCookies(res);
+    return res.json({ success: true });
+  } catch {
+    return res.status(503).json({ message: "Could not end the session. Try again." });
+  }
+};
+
 export const handleRefresh = async (req: Request, res: Response) => {
   try {
     const cookies = req.cookies;

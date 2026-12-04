@@ -1,3 +1,5 @@
+"use client";
+
 import { useEffect, useRef, useState } from "react";
 import Welcome from "./Welcome";
 import NumberVerify from "./NumberVerify";
@@ -17,14 +19,14 @@ import { useAppDispatch } from "@/redux/Store";
 import { useRouter } from "next/navigation";
 import { FirebaseError } from "firebase/app";
 
-export default function Main() {
+export default function Main({ locked = false }: { locked?: boolean }) {
   const [sendOTPLoading, setSendOTPLoading] = useState<boolean>(false);
   const otpSending = useRef(false);
   const resendAfter = useRef(0);
   const [loginLoading, setLoginLoading] = useState<boolean>(false);
   const { sendRequest: saveInfoRequest, loading: saveInfoLoading } = useApi();
   const { sendRequest: loginRequest } = useApi();
-  const [agree, setAgree] = useState<boolean>(false);
+  const [agree, setAgree] = useState(locked);
   const [countryCode, setCountryCode] = useState<string | null>(null);
   const [mobileNumber, setMobileNumber] = useState<string | null>(null);
   const [moreDetails, setMoreDetails] = useState<boolean>(false);
@@ -265,6 +267,9 @@ export default function Main() {
 
   return (
     <>
+      {locked && !VerifyOTP && (
+        <p className="px-4 pt-6 text-center font-medium text-txpri" role="status">Sign in again to unlock your chats.</p>
+      )}
       {!agree ? (
         <Welcome setAgree={setAgree} />
       ) : agree && moreDetails ? (

@@ -7,10 +7,13 @@ import {
   setSelectedContact,
   setSelectedContactLoading,
   setSelectedFor,
+  updateChatPreference,
+  type ChatPreference,
 } from "@/redux/slices/ChatSlice";
 import { setInviteTemplate } from "@/redux/slices/LayoutSlice";
 import { sendSocketRequest } from "@/redux/slices/SocketSlice";
-import { useAppDispatch, useAppSelector } from "@/redux/Store";
+import { store, useAppDispatch, useAppSelector } from "@/redux/Store";
+import useApi from "@/hooks/useApi";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
@@ -27,6 +30,8 @@ export default function Shell({
   const unread = useAppSelector((store) => store.chat.activeContacts.find(({ _id }) => _id === dataChat?._id)?.unread);
   const selectedChat = useAppSelector((store) => store.chat.selectedContact);
   const chatVisible = useAppSelector((store) => store.chat.rightPartActive && store.layout.mainLayout.rightpart);
+  const preferencesReady = useAppSelector((state) => state.chat.preferences !== null);
+  const { sendRequest: savePreference } = useApi<ChatPreference>();
   const router = useRouter();
   const sync = useAppSelector((store) => store.chat.sync);
   const handledSync = useRef(sync.version);
@@ -59,6 +64,25 @@ export default function Shell({
     };
   }, [dispatch, dataChat, invite, router]);
   const contactId = dataChat?._id;
+  useEffect(() => {
+    if (!chatVisible || !contactId || !user || !preferencesReady) return;
+    let pending = false;
+    const clearMarker = async () => {
+      if (pending || document.visibilityState !== "visible" || !store.getState().chat.preferences?.[contactId]?.markedUnread) return;
+      pending = true;
+      try {
+        const response = await savePreference(`api/chat/${contactId}/preferences`, "PATCH", { markedUnread: false });
+        if (response.success && response.data && store.getState().user.userInfo?._id === user) {
+          dispatch(updateChatPreference(response.data));
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void clearMarker();
+    document.addEventListener("visibilitychange", clearMarker);
+    return () => document.removeEventListener("visibilitychange", clearMarker);
+  }, [chatVisible, contactId, dispatch, preferencesReady, savePreference, user]);
   const renderedMessages = selectedChat?._id === contactId ? selectedChat?.messages : undefined;
   const throughMessageId = renderedMessages?.at(-1)?._id;
   const renderedMessageCount = renderedMessages?.length;
