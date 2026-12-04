@@ -276,8 +276,6 @@ const ChatSlice = createSlice({
           selected.messages.push(message);
           selected.messages.sort((a, b) => Date.parse(String(a.createdAt)) - Date.parse(String(b.createdAt)));
         }
-        selected.status = true;
-        selected.lastSeen = data.createdAt;
       }
     },
     addSenderMessage: (
@@ -348,7 +346,6 @@ const ChatSlice = createSlice({
       action: PayloadAction<{
         msg_id: string;
         receiver_id: string;
-        lastSeen: Date;
       }>,
     ) => {
       const findInActiveContact = state.activeContacts.findIndex(
@@ -363,8 +360,6 @@ const ChatSlice = createSlice({
             return item;
           },
         );
-        state.selectedContact.status = true;
-        state.selectedContact.lastSeen = action.payload.lastSeen;
       }
       if (
         findInActiveContact !== -1 &&

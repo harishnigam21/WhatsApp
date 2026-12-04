@@ -11,15 +11,37 @@ const { createChatInvitation, invitationInviter } = require("../backend/utils/ch
 const { encodeChatCursor, parseChatPage } = require("../backend/controllers/chatPagination.ts");
 const { refreshAccessToken } = require("../frontend/src/utils/authenticatedApi.ts");
 const { initializeSiteTheme } = require("../frontend/src/utils/siteTheme.ts");
+const { lastSeen } = require("../frontend/src/utils/dateFormats.ts");
 const {
   default: chatReducer,
   addReceiverMessage,
   addSenderMessage,
+  markSeen,
+  markUserOnline,
+  markUserOffline,
   pruneExpiredMessages,
   setSelectedContact,
   updateChatPreference,
   updateChatUnread,
 } = require("../frontend/src/redux/slices/ChatSlice.ts");
+
+test("last seen ages with the clock and only presence events change chat availability", () => {
+  const timestamp = new Date("2026-12-04T10:00:00Z");
+  assert.equal(lastSeen(timestamp.toISOString(), +timestamp + 2 * 60_000), "2 minutes ago");
+  assert.equal(lastSeen(timestamp, +timestamp + 7 * 60_000), "7 minutes ago");
+
+  const message = { _id: "m", sender_id: "peer", receiver_id: "owner", seen: "semiseen", createdAt: new Date(+timestamp + 60_000) };
+  let state = chatReducer(undefined, setSelectedContact({ _id: "peer", status: false, lastSeen: timestamp, messages: [] }));
+  state = chatReducer(state, addReceiverMessage({ data: message }));
+  state = chatReducer(state, markSeen({ msg_id: "older", receiver_id: "peer" }));
+  assert.equal(state.selectedContact.status, false);
+  assert.equal(state.selectedContact.lastSeen, timestamp);
+  state = chatReducer(state, markUserOnline("peer"));
+  assert.equal(state.selectedContact.status, true);
+  state = chatReducer(state, markUserOffline({ userId: "peer", lastSeen: message.createdAt }));
+  assert.equal(state.selectedContact.status, false);
+  assert.equal(state.selectedContact.lastSeen, message.createdAt);
+});
 
 test("local expiry removes message content, attachment references, and quotes", () => {
   const now = Date.now();

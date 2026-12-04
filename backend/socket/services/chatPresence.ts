@@ -11,7 +11,7 @@ export async function notifyChatPresence(
     const recipients = [...new Set(participants.flatMap((id) =>
       String(id) === userId ? [] : [...(userSocketIds.get(String(id)) ?? [])]))];
     if (!recipients.length) return;
-    if (online) io.to(recipients).emit("joinedUser", userId);
+    if (online) io.to(recipients).emit("joinedUser", { userId });
     else io.to(recipients).emit("getOfflineUser", { userId, lastSeen });
   } catch {
     console.error("Chat presence notification failed");

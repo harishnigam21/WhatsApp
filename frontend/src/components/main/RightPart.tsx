@@ -8,7 +8,7 @@ import { useChatWallpaper } from "@/hooks/useChatWallpaper";
 import useApi from "@/hooks/useApi";
 import { sendText } from "@/redux/slices/SocketSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { lastSeen } from "@/utils/dateFormats";
+import ChatPresence from "./ChatPresence";
 import {
   EllipsisVertical,
   FaceSlightlySmiling,
@@ -533,13 +533,7 @@ export default function RightPart({
           <div className="flex min-w-0 flex-col self-center">
             <h3 className="truncate font-bold">{selectedContact.name}</h3>
             <small className="truncate text-xs text-txsec">
-              {selectedContact.status ? (
-                <span className="">Online</span>
-              ) : (
-                <span className="">
-                  last seen {lastSeen(selectedContact.lastSeen)}
-                </span>
-              )}
+              <ChatPresence online={selectedContact.status} timestamp={selectedContact.lastSeen} />
             </small>
           </div>
         </div>

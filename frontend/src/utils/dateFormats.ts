@@ -61,13 +61,12 @@ export function shortTimestamp(
   }
 }
 
-export function lastSeen(dateString: Date): string {
+export function lastSeen(dateString: Date | string, now = Date.now()): string {
   const date = new Date(dateString);
   if (isNaN(date.getTime())) {
-    return "invalid date";
+    return "";
   }
-  const now = new Date();
-  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+  const diffInSeconds = Math.floor((now - date.getTime()) / 1000);
   const intervals: { unit: Intl.RelativeTimeFormatUnit; amount: number }[] = [
     { unit: "year", amount: 31536000 },
     { unit: "month", amount: 2592000 },

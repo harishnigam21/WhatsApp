@@ -146,8 +146,8 @@ export const socketMiddleware: Middleware =
           store.dispatch(markAllSeen({ contactId: allSeenBy, messageIds }));
         });
         socket.on("seenDone", (data) => {
-          const { msg_id, receiver_id, lastSeen } = data;
-          store.dispatch(markSeen({ msg_id, receiver_id, lastSeen }));
+          const { msg_id, receiver_id } = data;
+          store.dispatch(markSeen({ msg_id, receiver_id }));
         });
         socket.on("chatUnreadUpdated", (data: {
           contactId: string;
@@ -255,7 +255,7 @@ export const socketMiddleware: Middleware =
           }
         });
         socket.on("joinedUser", (data) => {
-          const { userId } = data;
+          const userId = typeof data === "string" ? data : data?.userId;
           if (userId) {
             store.dispatch(markUserOnline(userId));
           }

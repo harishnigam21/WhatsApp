@@ -62,6 +62,9 @@ export const getChat = async (req: AuthRequest, res: Response) => {
 
     const currentUserId = new mongoose.Types.ObjectId(req.user?._id);
     const targetId = new mongoose.Types.ObjectId(user._id);
+    const presence = !cursor && !view && !userSocketIds.has(String(targetId))
+      ? User.findById(targetId).select("lastSeen").lean()
+      : null;
     const timer = cursor || view ? null : ChatTimer.findById(chatTimerKey(String(currentUserId), String(targetId)))
       .select("seconds updatedAt").lean();
     const savedContact = cursor || view ? null : Contacts.findOne({
@@ -182,7 +185,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
         },
       },
     ]);
-    const [isInContact, messages, disappearing] = await Promise.all([savedContact, messagePage, timer]);
+    const [isInContact, messages, disappearing, currentPresence] = await Promise.all([savedContact, messagePage, timer, presence]);
     const isInviter = !cursor && !view && !isInContact && await Conversation.exists({
       participants: [currentUserId, targetId].sort((a, b) => String(a).localeCompare(String(b))),
       invitedBy: targetId,
@@ -202,7 +205,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           phone: user.phone,
           phoneCode: user.phoneCode,
           bio: user.bio,
-          lastSeen: user.lastSeen,
+          lastSeen: currentPresence?.lastSeen ?? user.lastSeen,
           messages,
           next: nextCursor,
           status,
