@@ -51,7 +51,7 @@ test("server installs listeners before reconciliation and fences offline writes 
     "./socket/services/expireMessages": { expireMessages: async () => {} },
   };
   bypass.express.json = () => () => {};
-  for (const route of ["Auth", "Message", "Users", "Chat", "Contact", "Call"]) bypass["./routes/" + route] = () => {};
+  for (const route of ["Auth", "Message", "Users", "Chat", "Contact", "Call", "Moderation"]) bypass["./routes/" + route] = () => {};
   bypass["./config/cors"] = {};
   bypass["./middlewares/credentials/credentials"] = () => {};
   const load = Module._load;

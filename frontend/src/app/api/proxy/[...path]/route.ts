@@ -9,8 +9,10 @@ async function handler(
 ) {
   let usesCallCookie = false;
   let endsChatSession = false;
+  let moderationRequest = false;
   try {
     const { path } = await params;
+    moderationRequest = path[0] === "api" && path[1] === "moderation";
     endsChatSession = req.method === "POST" && path.length === 3 &&
       path[0] === "api" && path[1] === "auth" && path[2] === "logout";
     if (endsChatSession && req.headers.get("X-Chat-Session-End") !== "1") {
@@ -86,7 +88,8 @@ async function handler(
     const responseHeaders = new Headers();
     const retryAfter = response.headers.get("Retry-After");
     if (retryAfter) responseHeaders.set("Retry-After", retryAfter);
-    if (usesCallCookie || endsChatSession) responseHeaders.set("Cache-Control", "no-store");
+    if (moderationRequest) responseHeaders.set("Cache-Control", "private, no-store");
+    else if (usesCallCookie || endsChatSession) responseHeaders.set("Cache-Control", "no-store");
     const contentTypeRes = response.headers.get("Content-Type");
     if (contentTypeRes) {
       responseHeaders.set("Content-Type", contentTypeRes);

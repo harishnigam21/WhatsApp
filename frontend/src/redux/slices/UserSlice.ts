@@ -9,6 +9,7 @@ export interface DeviceMetadata {
 }
 export interface User {
   _id: string;
+  canModerate?: boolean;
   name: string;
   email: string;
   phone: string;

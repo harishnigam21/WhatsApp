@@ -19,6 +19,7 @@ tests
 !/tests/attachment-upload.test.cjs
 !/tests/attachment-upload.test.cjs
 !/tests/chat-session.test.cjs
+!/tests/moderation.test.cjs
 !/tests/starred-messages.test.cjs
 !/tests/call-audio.test.cjs
 backend/package-lock.json

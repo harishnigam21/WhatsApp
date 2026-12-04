@@ -14,6 +14,7 @@ import Contacts from "../models/Contacts.js";
 import { findChatListRows } from "./activeContactQuery.js";
 import Conversation from "../models/Conversation.js";
 import { invitationInviter } from "../utils/chatInvitation.js";
+import { canModerate } from "../middlewares/moderationAccess.js";
 interface RegistrationFiles {
   pic?: Express.Multer.File[];
   banner?: Express.Multer.File[];
@@ -116,7 +117,7 @@ export const newUser = async (req: Request, res: Response) => {
   }
 };
 export const getUser = async (req: AuthRequest, res: Response) => {
-  return res.status(200).json({ user: req.user });
+  return res.status(200).json({ user: { ...req.user, canModerate: canModerate(String(req.user!._id)) } });
 };
 export const getUserMeta = async (req: AuthRequest, res: Response) => {
   const { id } = req.params;

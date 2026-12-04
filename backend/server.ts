@@ -8,6 +8,7 @@ import Users from "./routes/Users";
 import Chat from "./routes/Chat";
 import Contact from "./routes/Contact";
 import Call from "./routes/Call";
+import Moderation from "./routes/Moderation";
 import corsOptions from "./config/cors";
 import { envList } from "./envConfig";
 import { Server } from "socket.io";
@@ -153,6 +154,7 @@ app.use("/api/users", Users);
 app.use("/api/chat", Chat);
 app.use("/api/contacts", Contact);
 app.use("/api/call", Call);
+app.use("/api/moderation", Moderation);
 
 app.get("/", (req, res) =>
   res.status(200).json({ message: "Backend Server running successfully" }),

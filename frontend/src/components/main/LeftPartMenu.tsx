@@ -3,11 +3,14 @@ import {
   LockKeyhole,
   LogOut,
   MessageSquareText,
+  ShieldCheck,
   SquareCheck,
   Star,
 } from "lucide-react";
 import React, { useRef } from "react";
 import { MdGroupAdd } from "react-icons/md";
+import Link from "next/link";
+import { useAppSelector } from "@/redux/Store";
 
 export default function LeftPartMenu({
   setOptions,
@@ -25,6 +28,7 @@ export default function LeftPartMenu({
   busy: boolean;
 }) {
   const optionRef = useRef<HTMLOListElement>(null);
+  const canModerate = useAppSelector((state) => state.user.userInfo?.canModerate);
   useUnFocus("leftellipsis", setOptions, optionRef);
   return (
     <ol
@@ -49,6 +53,11 @@ export default function LeftPartMenu({
           {i === 3 && <li aria-hidden className="my-1 w-full border-t border-borderhl/40" />}
         </React.Fragment>
       ))}
+      {canModerate && <li className="w-full border-t border-borderhl/40 pt-1">
+        <Link href="/moderation" onClick={() => setOptions(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-borderhl/40">
+          <ShieldCheck size={16} aria-hidden /> Moderation
+        </Link>
+      </li>}
     </ol>
   );
 }

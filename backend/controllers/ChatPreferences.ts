@@ -161,9 +161,17 @@ export async function reportContact(req: AuthRequest, res: Response) {
     const participants = [reporter, reported].sort().map((value) => new mongoose.Types.ObjectId(value));
     const existingChat = await Conversation.exists({ participants });
     if (!existingChat) return res.status(404).json({ message: "Conversation not found" });
-    await ChatReport.findByIdAndUpdate(`${reporter}:${reported}`, {
-      $set: { reason }, $setOnInsert: { reporter, reported },
-    }, { upsert: true, runValidators: true });
+    const changedReason = { $ne: [{ $ifNull: ["$reason", ""] }, { $literal: reason }] };
+    await ChatReport.findByIdAndUpdate(`${reporter}:${reported}`, [{
+      $set: {
+        reporter: new mongoose.Types.ObjectId(reporter),
+        reported: new mongoose.Types.ObjectId(reported),
+        state: { $cond: [changedReason, "pending", { $ifNull: ["$state", "pending"] }] },
+        revision: { $add: [{ $ifNull: ["$revision", 0] }, { $cond: [changedReason, 1, 0] }] },
+        reason: { $literal: reason },
+        createdAt: { $ifNull: ["$createdAt", "$$NOW"] },
+      },
+    }], { upsert: true, updatePipeline: true });
     return res.json({ success: true });
   } catch (error) {
     return getServerError(res, error, "reportContact");
