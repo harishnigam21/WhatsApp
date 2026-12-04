@@ -36,7 +36,6 @@ import { IoSendSharp } from "react-icons/io5";
 import Emoji from "../chat/Emoji";
 import AttachItems from "../chat/AttachItems";
 import { FaFilePdf } from "react-icons/fa";
-import { socket } from "@/redux/socketMiddleware";
 import {
   addSenderMessage,
   clearSelectedContact,
@@ -45,6 +44,7 @@ import {
   MessageType,
   setSelectedFileIndex,
   setSelectedFor,
+  requestChatSync,
   starMsg,
   unstarMsg,
 } from "@/redux/slices/ChatSlice";
@@ -67,6 +67,7 @@ import { DocumentDraftContext } from "./DocumentDraft";
 import InviteContact, { type InviteRecipient } from "../contact/InviteContact";
 import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 import { playMessageSound } from "@/services/MessageAudio";
+import { attachmentAck, cancelAttachmentBatch, uploadAttachment, type UploadCredentials, type UploadedAttachment } from "@/services/AttachmentUpload";
 
 export default function RightPart({
   children,
@@ -115,6 +116,8 @@ export default function RightPart({
   const selectionFor = useAppSelector((store) => store.chat.selectionFor);
   const { handleNextMessages, loading: nextLoading } = NextMessages();
   const [loading, setLoading] = useState<boolean>(false);
+  const [uploadPhase, setUploadPhase] = useState<"uploading" | "publishing" | "cancelling" | null>(null);
+  const activeUpload = useRef<{ id: string; controller: AbortController; publishing: boolean } | null>(null);
   const [options, setOptions] = useState<boolean>(false);
   const MessageAreaRef = useRef<HTMLDivElement>(null);
   const messageContentRef = useRef<HTMLDivElement>(null);
@@ -124,6 +127,10 @@ export default function RightPart({
   const followLatest = useRef(true);
   const lastScrollTop = useRef(0);
   const contactId = selectedContact?._id;
+  useEffect(() => () => {
+    const batch = activeUpload.current;
+    if (batch && !batch.publishing) batch.controller.abort();
+  }, [contactId]);
   const documentDraft = useContext(DocumentDraftContext);
   useEffect(() => {
     const draft = documentDraft?.current;
@@ -234,305 +241,82 @@ export default function RightPart({
     }
     followLatest.current = true;
 
-    type UploadPayloadResponse = {
-      success: boolean;
-      signature: string;
-      timestamp: string | number;
-      apiKey: string;
-      cloudName: string;
-      folder: string;
-      publicId: string;
-      message?: string;
-      eval: string;
-    };
-
-    type CloudinaryUploadResponse = {
-      secure_url: string;
-      public_id: string;
-      resource_type: string;
-      format: string;
-      original_filename?: string;
-      created_at: string;
-      bytes: number;
-      tags?: string[];
-    };
-
-    type FileMessageResponse = {
-      success: boolean;
-      message?: string;
-      messageData?: MessageType;
-      receiverDetail: {
-        _id: string;
-        name: string;
-        pic: string;
-        lastSeen: Date;
-        fullPhone: string;
-      };
-      parent?: string;
-    };
-
-    const emitWithAck = <T,>(event: string, payload: unknown): Promise<T> => {
-      return new Promise<T>((resolve, reject) => {
-        if (!socket?.connected) {
-          reject(new Error("Socket is not connected."));
-          return;
-        }
-
-        socket.emit(event, payload, (err: Error | null, response: T) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-
-          if (!response) {
-            reject(new Error(`No response received for ${event}.`));
-            return;
-          }
-
-          resolve(response);
-        });
-      });
-    };
-
-    const uploadToCloudinary = (
-      file: File,
-      credentials: {
-        cloudName: string;
-        apiKey: string;
-        timestamp: string;
-        signature: string;
-        folder: string;
-        publicId: string;
-        eval: string;
-      },
-      onProgress: (percentage: number) => void,
-    ): Promise<any> => {
-      return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const formData = new FormData();
-
-        formData.append("file", file);
-        formData.append("api_key", credentials.apiKey);
-        formData.append("timestamp", credentials.timestamp);
-        formData.append("signature", credentials.signature);
-        formData.append("folder", credentials.folder);
-        formData.append("public_id", credentials.publicId);
-        formData.append("eval", credentials.eval);
-        formData.append("tags", "status_pending");
-
-        xhr.upload.addEventListener("progress", (event) => {
-          if (event.lengthComputable) {
-            const percentage = Math.round((event.loaded / event.total) * 100);
-
-            onProgress(percentage);
-          }
-        });
-
-        xhr.addEventListener("load", () => {
-          let response: any;
-
-          try {
-            response = JSON.parse(xhr.responseText);
-          } catch {
-            reject(new Error("Invalid Cloudinary response."));
-            return;
-          }
-
-          if (xhr.status >= 200 && xhr.status < 300) {
-            onProgress(100);
-            resolve(response);
-          } else {
-            reject(
-              new Error(
-                response?.error?.message ?? "Cloudinary upload failed.",
-              ),
-            );
-          }
-        });
-
-        xhr.addEventListener("error", () => {
-          reject(new Error("Network error during Cloudinary upload."));
-        });
-
-        xhr.addEventListener("abort", () => {
-          reject(new Error("Cloudinary upload was cancelled."));
-        });
-
-        xhr.addEventListener("timeout", () => {
-          reject(new Error("Cloudinary upload timed out."));
-        });
-
-        xhr.open(
-          "POST",
-          `https://api.cloudinary.com/v1_1/${credentials.cloudName}/auto/upload`,
-        );
-
-        xhr.timeout = 0;
-        xhr.send(formData);
-      });
-    };
-
-    const uploadOneFile = async (
-      file: (typeof files)[number],
-      currentParent: string | null,
-      changeParent: (id: string | null) => void,
-      index: number,
-    ) => {
-      dispatch(setSelectedFileIndex(file.URL));
-      const id = document.getElementById(`attached/item/preview/${index}`);
-      id?.scrollIntoView({
-        behavior: "smooth",
-        inline: "center",
-        block: "nearest",
-      });
-      setActiveTransferFiles((prev) => ({
-        ...prev,
-        [file.URL]: { status: "loading", progress: 0 },
-      }));
-
-      try {
-        // 1. Request signed upload credentials.
-        const credentials = await emitWithAck<UploadPayloadResponse>(
-          "request-file-payload",
-          {
-            name: file.file.name,
-            receiver: selectedContact?._id,
-            size: file.file.size,
-          },
-        );
-        if (!credentials.success) {
-          throw new Error(
-            credentials.message ?? "Could not prepare the upload.",
-          );
-        }
-
-        const cloudinaryData = await uploadToCloudinary(
-          file.file,
-          {
-            cloudName: credentials.cloudName,
-            apiKey: credentials.apiKey,
-            timestamp: String(credentials.timestamp),
-            signature: credentials.signature,
-            folder: credentials.folder,
-            publicId: credentials.publicId,
-            eval: credentials.eval,
-          },
-          (percentage) => {
-            setActiveTransferFiles((prev) => ({
-              ...prev,
-              [file.URL]: {
-                status: "loading",
-                progress: percentage,
-              },
-            }));
-          },
-        );
-
-        const data = cloudinaryData as CloudinaryUploadResponse;
-
-        // 3. Prepare thumbnail and persist the original file.
-        const thumbnail =
-          data.resource_type === "image"
-            ? data.secure_url.replace(
-                "/upload/",
-                "/upload/e_blur:1000,q_10,w_200/",
-              )
-            : null;
-        await cleanupOldMedia();
-        await saveToDB(
-          data.secure_url,
-          new Blob([file.file], { type: file.file.type }),
-        );
-        // 4. Create the message on the backend.
-        // Send metadata, not the file buffer again.
-        const toUpload = {
-          sender_id: userId,
-          receiver_id: selectedContact!._id,
-          parent: currentParent,
-          message: file.message,
-          url: data.secure_url,
-          thumbnail,
-          public_id: data.public_id,
-          type: file.file.type,
-          resource_type: data.resource_type,
-          format: data.format,
-          name: data.original_filename ?? file.file.name,
-          created_at: data.created_at,
-          size: data.bytes,
-          tags: data.tags ?? [],
-          ...(index === 0 && { mainMessage: input, replyToId }),
-        };
-        const messageResponse = await emitWithAck<FileMessageResponse>(
-          "upload-file",
-          toUpload,
-        );
-        if (!messageResponse.success) {
-          throw new Error(
-            messageResponse.message ?? "Could not create the message.",
-          );
-        }
-
-        // 5. Update Redux only after message creation succeeds.
-        if (messageResponse.messageData) {
-          changeParent(messageResponse?.parent || null);
-          dispatch(
-            addSenderMessage({
-              data: messageResponse.messageData,
-              localSend: true,
-            }),
-          );
-        }
-
-        setActiveTransferFiles((prev) => ({
-          ...prev,
-          [file.URL]: { status: "stop", progress: 100 },
-        }));
-
-        return messageResponse;
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Upload failed.";
-        setActiveTransferFiles((prev) => ({
-          ...prev,
-          [file.URL]: { ...prev[file.URL], status: "error" },
-        }));
-        toast.error(`${file.file.name}: ${message}`);
-        throw error;
-      }
-    };
-
-    try {
-      setLoading(true);
-      if (files?.length && selectedContact) {
-        let currentParent = null;
-        const changeParent = (id: string | null) => {
-          currentParent = id;
-        };
-        let index = 0;
-        for (const file of files) {
-          try {
-            await uploadOneFile(file, currentParent, changeParent, index);
-            index++;
-          } catch (error) {
-            // This allows the remaining files to continue uploading.
-            console.error(`Failed to upload:`, error);
-          }
-        }
-      } else {
-        if (!selectedContact) return;
-        dispatch(sendText({ id: crypto.randomUUID(), receiverId: selectedContact._id, content, replyToId }));
-        setInput("");
-        setSwitchTextArea(false);
-      }
-    } catch (error) {
-      toast.error("Failed to send Attachment.");
-      console.log("Error sending message:", error);
-    } finally {
-      setLoading(false);
+    if (!files.length) {
+      if (!selectedContact) return;
+      dispatch(sendText({ id: crypto.randomUUID(), receiverId: selectedContact._id, content, replyToId }));
       setInput("");
-      setFiles([]);
-      setReply((current) => current === reply ? null : current);
-      dispatch(clearSelectedFileIndex());
+      setSwitchTextArea(false);
+      setReply(null);
+      return;
+    }
+    if (!selectedContact || activeUpload.current) return;
+    if (files.length > 30 || content.length > 5000) {
+      toast.error("Send up to 30 attachments and 5,000 characters at a time.");
+      return;
+    }
+
+    const batch = { id: crypto.randomUUID(), controller: new AbortController(), publishing: false };
+    activeUpload.current = batch;
+    setLoading(true);
+    setUploadPhase("uploading");
+    setActiveTransferFiles({});
+    const signal = batch.controller.signal;
+    let sent = false;
+    try {
+      const staged: { meta: UploadedAttachment; file: File; url: string }[] = [];
+      for (const [index, file] of files.entries()) {
+        signal.throwIfAborted();
+        dispatch(setSelectedFileIndex(file.URL));
+        document.getElementById(`attached/item/preview/${index}`)?.scrollIntoView({ inline: "center", block: "nearest" });
+        setActiveTransferFiles((current) => ({ ...current, [file.URL]: { status: "loading", progress: 0 } }));
+        const credentials = await attachmentAck<UploadCredentials>("request-file-payload", {
+          batchId: batch.id, receiver: selectedContact._id, size: file.file.size,
+        }, 15_000, signal);
+        signal.throwIfAborted();
+        const asset = await uploadAttachment(file.file, credentials, signal, (progress) => {
+          setActiveTransferFiles((current) => ({ ...current, [file.URL]: { status: "loading", progress } }));
+        });
+        staged.push({
+          file: file.file,
+          url: asset.secure_url,
+          meta: { public_id: asset.public_id, resource_type: asset.resource_type, type: file.file.type, name: file.file.name, message: file.message },
+        });
+        setActiveTransferFiles((current) => ({ ...current, [file.URL]: { status: "stop", progress: 100 } }));
+      }
+      signal.throwIfAborted();
+      batch.publishing = true;
+      setUploadPhase("publishing");
+      const payload = { batchId: batch.id, files: staged.map(({ meta }) => meta), content, replyToId };
+      const response = await attachmentAck<{ messageData?: MessageType }>("upload-file", payload, 60_000);
+      sent = true;
+      if (response.messageData) dispatch(addSenderMessage({ data: response.messageData, localSend: true }));
+      void Promise.all(staged.map(({ file, url }) => saveToDB(url, file)))
+        .then(() => cleanupOldMedia()).catch(() => {});
+    } catch (error) {
+      if (!signal.aborted) toast.error(error instanceof Error ? error.message : "Could not send attachments.");
+    } finally {
+      if (!sent) {
+        const cancellation = await cancelAttachmentBatch(batch.id);
+        if (cancellation === "sent") {
+          sent = true;
+          dispatch(requestChatSync(selectedContact._id));
+        } else if (signal.aborted) {
+          toast.success(cancellation === "scheduled" ? "Upload stopped. Cleanup will run after it expires." : "Upload cancelled.");
+        } else if (cancellation === "scheduled") toast.error("Cleanup will run once the upload expires.");
+      }
+      activeUpload.current = null;
+      setLoading(false);
+      setUploadPhase(null);
+      setActiveTransferFiles({});
+      if (sent || signal.aborted) {
+        if (sent) {
+          setInput("");
+          setReply((current) => current === reply ? null : current);
+        }
+        const uploadedUrls = new Set(files.map(({ URL }) => URL));
+        setFiles((current) => current.filter(({ URL }) => !uploadedUrls.has(URL)));
+        dispatch(clearSelectedFileIndex());
+      }
     }
   };
 
@@ -1035,6 +819,14 @@ export default function RightPart({
           setFiles={setFiles}
           handleSendMessage={handleSendMessage}
           loading={loading}
+          uploadPhase={uploadPhase}
+          cancelUpload={() => {
+            const batch = activeUpload.current;
+            if (batch && !batch.publishing && !batch.controller.signal.aborted) {
+              setUploadPhase("cancelling");
+              batch.controller.abort();
+            }
+          }}
           activeTransferFiles={activeTransferFiles}
           replyPreview={replyPreview}
         />

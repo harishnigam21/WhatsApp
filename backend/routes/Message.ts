@@ -7,9 +7,11 @@ import {
   unStartMsg,
 } from "../controllers/Message";
 import jwtVerifier from "../middlewares/jwt/jwtVerifier";
+import { cancelUpload } from "../controllers/AttachmentUploads";
 import { forwardMessages } from "../controllers/ForwardMessages";
 import { reportMessage, setMessagePin, setMessageReaction } from "../controllers/MessageActions";
 const router = express.Router();
+router.delete("/uploads/:id", jwtVerifier, cancelUpload);
 router.patch("/stars", jwtVerifier, setMessageStars);
 router.route("/:id").delete(jwtVerifier, deleteMsg);
 router.route("/send").post(jwtVerifier, sendMsg);

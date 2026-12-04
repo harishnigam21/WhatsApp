@@ -1,372 +1,198 @@
-import type { Server, Socket } from "socket.io";
+﻿import type { Server, Socket } from "socket.io";
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import cloudinary from "../../utils/cloudinary";
-import Message from "../../models/Message";
-import { userSocketIds } from "../services/userSocketIds";
-import NotDelivered from "../../models/NotDelivered";
-import { formatBytes } from "../../utils/formatBytes";
-import redisConnect from "../../config/redis_connect";
-import User, { IUser } from "../../models/User";
+import AttachmentUpload from "../../models/AttachmentUpload";
+import Message, { type IMessage } from "../../models/Message";
 import Conversation from "../../models/Conversation";
+import NotDelivered from "../../models/NotDelivered";
+import { userSocketIds } from "../services/userSocketIds";
 import { messageSenderProfile } from "../services/messageSenderProfile";
 import { syncSentMessage } from "../services/syncSentMessage";
 import { isChatBlocked } from "../services/chatBlocking";
 import { replySourceFilter } from "../services/replySourceFilter";
+import { onOnlineChangeStatus } from "../services/onOnlineChangeStatus";
+import { uploadIdPattern, uploadKey, uploadLifetime, uploadRecordExpiry, uploadResourceTypes, uploadTag } from "../services/attachmentUploads";
 
-// Replace this with your actual database message service.
-
-type UploadPayloadRequest = {
-  name: string;
-  receiver: string;
-  size: number;
-};
-
-type UploadedFilePayload = {
-  sender_id: string;
-  receiver_id: string;
-  parent?: string | null;
-  message?: string;
-  mainMessage?: string;
-  replyToId?: string;
-  url: string;
-  thumbnail?: string | null;
+const objectId = /^[a-f0-9]{24}$/i;
+const maxFiles = 30;
+type ResourceType = typeof uploadResourceTypes[number];
+type FilePayload = {
   public_id: string;
-  type: string;
-  resource_type: "image" | "video" | "raw";
-  format?: string;
+  resource_type: ResourceType;
   name: string;
-  created_at?: string;
-  size: number;
-  tags?: string[];
+  type: string;
+  message: string;
 };
+type VerifiedFile = FilePayload & { url: string; thumbnail: string | null; format?: string; created_at?: Date; size: number };
 
-const allowedResourceTypes = new Set(["image", "video", "raw"]);
+const uploadFolder = (owner: string, recipient: string) => `${process.env.ROOT}/messages/${owner}/${recipient}/attachments`;
 
-// const allowedMimeTypes = new Set([
-//   "image/jpeg",
-//   "image/png",
-//   "image/webp",
-//   "image/gif",
-//   "video/mp4",
-//   "video/webm",
-//   "application/pdf",
-//   "application/msword",
-//   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-//   "application/vnd.ms-powerpoint",
-//   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-//   "text/plain",
-// ]);
-
-const ackError = (ack: Function, message: string) => {
-  return ack(null, {
-    success: false,
-    message,
-  });
-};
+function attachmentMessage(message: Pick<IMessage, "content" | "seen" | "createdAt" | "replyToId"> & {
+  _id: mongoose.Types.ObjectId; attachments: unknown[];
+}, owner: string, recipient: string) {
+  return {
+    _id: String(message._id), sender_id: owner, receiver_id: recipient,
+    content: message.content, seen: message.seen, createdAt: message.createdAt,
+    attachments: message.attachments, starred: false,
+    ...(message.replyToId && { replyToId: String(message.replyToId) }),
+  };
+}
 
 export function registerFileUploadHandlers(io: Server, socket: Socket) {
-  // Your socket authentication middleware must set this.
-  const authenticatedUserId = socket.data.userId as string | undefined;
+  const owner = socket.data.userId as string;
+  if (!owner) throw new Error("Unauthenticated socket connection");
 
-  if (!authenticatedUserId) {
-    throw new Error("Unauthenticated socket connection");
-  }
+  socket.on("request-file-payload", async (payload, respond) => {
+    if (typeof respond !== "function") return;
+    const { batchId, receiver, size } = payload ?? {};
+    const maxSize = Number(process.env.ATTACHMENT_SIZE) || 10_485_760;
+    if (typeof batchId !== "string" || !uploadIdPattern.test(batchId) ||
+      typeof receiver !== "string" || !objectId.test(receiver) ||
+      !Number.isSafeInteger(size) || size <= 0 || size > maxSize) {
+      return respond(null, { success: false, message: "Invalid attachment upload." });
+    }
+    try {
+      const recipient = receiver.toLowerCase();
+      if (await isChatBlocked(owner, recipient)) return respond(null, { success: false, message: "Attachment could not be sent." });
+      const key = uploadKey(owner, batchId);
+      const finalSweepAt = new Date(Date.now() + uploadLifetime);
+      const publicId = crypto.randomUUID();
+      await AttachmentUpload.updateOne({ _id: key }, {
+        $setOnInsert: { owner, recipient, status: "pending", finalSweepAt, cleanupAt: finalSweepAt },
+      }, { upsert: true });
+      const pending = await AttachmentUpload.findOneAndUpdate({
+        _id: key, owner, recipient, status: "pending", [`issuedIds.${maxFiles - 1}`]: { $exists: false },
+      }, {
+        $set: { finalSweepAt, cleanupAt: finalSweepAt },
+        $push: { issuedIds: publicId },
+      });
+      if (!pending) return respond(null, { success: false, message: "This upload is closed." });
+      const tags = uploadTag(owner, batchId);
+      const folder = uploadFolder(owner, recipient);
+      const timestamp = Math.floor(Date.now() / 1000);
+      const evalString = `if (resource_info.bytes > ${maxSize}) { throw "File size limit exceeded"; }`;
+      const signature = cloudinary.utils.api_sign_request({
+        timestamp, folder, public_id: publicId, tags, eval: evalString, overwrite: false,
+      }, process.env.CLOUDINARY_API_SECRET!);
+      return respond(null, {
+        success: true, signature, timestamp, folder, publicId, tags, eval: evalString,
+        apiKey: process.env.CLOUDINARY_API_KEY, cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+      });
+    } catch (error) {
+      console.error("Could not prepare attachment upload:", error);
+      return respond(null, { success: false, message: "Could not prepare the upload." });
+    }
+  });
 
-  // 1. Generate a signed Cloudinary upload payload.
-  socket.on(
-    "request-file-payload",
-    async (payload: UploadPayloadRequest, ack: Function) => {
-      try {
-        if (!payload?.name || typeof payload.name !== "string") {
-          return ackError(ack, "Invalid filename");
-        }
-        if (typeof payload.receiver !== "string" || !/^[a-f0-9]{24}$/i.test(payload.receiver)) {
-          return ackError(ack, "Invalid Receiver");
-        }
-        if (await isChatBlocked(authenticatedUserId, payload.receiver)) return ackError(ack, "Attachment could not be sent");
-        const maxSize = Number(process.env?.ATTACHMENT_SIZE) || 10485760;
-        if (!payload.size || payload.size > maxSize) {
-          return ackError(ack, `Max Size allowed ${formatBytes(maxSize)}`);
-        }
-        const timestamp = Math.floor(Date.now() / 1000);
-        // Give each upload a unique server-generated public ID.
-        const publicId = crypto.randomUUID();
-        // Keep uploads isolated by authenticated user.
-        const folder = `${process.env.ROOT}/messages/${authenticatedUserId}/${payload.receiver}/attachments`;
-        const tags = "status_pending";
-        const evalString = `if (resource_info.bytes > ${maxSize}) { throw "File size limit exceeded"; }`;
-        const paramsToSign = {
-          timestamp,
-          folder,
-          public_id: publicId,
-          tags,
-          eval: evalString,
-        };
-        const signature = cloudinary.utils.api_sign_request(
-          paramsToSign,
-          process.env.CLOUDINARY_API_SECRET!,
-        );
-
-        ack(null, {
-          success: true,
-          signature,
-          timestamp: String(timestamp),
-          apiKey: process.env.CLOUDINARY_API_KEY!,
-          cloudName: process.env.CLOUDINARY_CLOUD_NAME!,
-          folder,
-          publicId,
-          eval: evalString,
-          message: "Upload credentials generated",
-        });
-      } catch (error) {
-        console.error("Cloudinary signature error:", error);
-        ackError(ack, "Could not prepare file upload");
+  socket.on("upload-file", async (payload, respond) => {
+    if (typeof respond !== "function") return;
+    const { batchId, files, content, replyToId } = payload ?? {};
+    if (typeof batchId !== "string" || !uploadIdPattern.test(batchId) ||
+      !Array.isArray(files) || !files.length || files.length > maxFiles ||
+      (content !== undefined && (typeof content !== "string" || content.length > 5000)) ||
+      (replyToId !== undefined && (typeof replyToId !== "string" || !objectId.test(replyToId)))) {
+      return respond(null, { success: false, message: "Invalid attachment batch." });
+    }
+    try {
+      const key = uploadKey(owner, batchId);
+      const upload = await AttachmentUpload.findOne({ _id: key, owner }).lean();
+      if (!upload || upload.status === "cancelled") {
+        return respond(null, { success: false, message: "This upload was cancelled." });
       }
-    },
-  );
-
-  // 2. Receive uploaded asset metadata and create a message.
-  socket.on(
-    "upload-file",
-    async (payload: UploadedFilePayload, ack: Function) => {
-      try {
-        if (
-          !payload ||
-          !payload.public_id ||
-          !payload.url ||
-          !payload.receiver_id
-        ) {
-          return ackError(ack, "Missing required file metadata");
+      const { recipient } = upload;
+      const readMessage = (id: mongoose.Types.ObjectId | null | undefined) => id ? Message.findOne({ _id: id, sender_id: owner,
+        deletedForEveryone: { $ne: true }, deletedFor: { $ne: owner }, inTrash: { $ne: owner } }).lean() : null;
+      if (upload.status === "sent") {
+        const existing = await readMessage(upload.messageId);
+        return respond(null, { success: true, messageData: existing ? attachmentMessage(existing, owner, recipient) : undefined });
+      }
+      if (await isChatBlocked(owner, recipient)) return respond(null, { success: false, message: "Attachment could not be sent." });
+      if (files.length !== upload.issuedIds.length) return respond(null, { success: false, message: "The attachment batch is incomplete." });
+      const prefix = `${uploadFolder(owner, recipient)}/`;
+      const tag = uploadTag(owner, batchId);
+      const maxSize = Number(process.env.ATTACHMENT_SIZE) || 10_485_760;
+      const fileIds = new Set<string>();
+      const attachments: VerifiedFile[] = [];
+      for (const value of files) {
+        const file = value as FilePayload | undefined;
+        const issuedId = typeof file?.public_id === "string" && file.public_id.startsWith(prefix)
+          ? file.public_id.slice(prefix.length).split(".")[0] : "";
+        if (!file || !upload.issuedIds.includes(issuedId) ||
+          !uploadResourceTypes.includes(file.resource_type) || fileIds.has(issuedId) ||
+          typeof file.type !== "string" || file.type.length > 255 ||
+          typeof file.name !== "string" || !file.name || file.name.length > 255 ||
+          typeof file.message !== "string" || file.message.length > 5000) {
+          return respond(null, { success: false, message: "Invalid uploaded file." });
         }
-
-        // Never trust the sender ID supplied by the browser.
-        if (payload.sender_id !== authenticatedUserId) {
-          return ackError(ack, "Sender authentication mismatch");
+        fileIds.add(issuedId);
+        const asset = await cloudinary.api.resource(file.public_id, { resource_type: file.resource_type, type: "upload", tags: true });
+        if (!asset.tags?.includes(tag) || asset.public_id !== file.public_id ||
+          typeof asset.secure_url !== "string" || !Number.isFinite(asset.bytes) || asset.bytes <= 0 || asset.bytes > maxSize) {
+          return respond(null, { success: false, message: "Uploaded file could not be verified." });
         }
-        if (typeof payload.receiver_id !== "string" || !/^[a-f0-9]{24}$/i.test(payload.receiver_id) ||
-          await isChatBlocked(authenticatedUserId, payload.receiver_id)) {
-          return ackError(ack, "Attachment could not be sent");
-        }
-
-        if (!allowedResourceTypes.has(payload.resource_type)) {
-          return ackError(ack, "Invalid resource type");
-        }
-
-        const { replyToId } = payload;
-        if (replyToId !== undefined) {
-          if (typeof replyToId !== "string" || !/^[a-f0-9]{24}$/i.test(replyToId)) {
-            return ackError(ack, "Invalid reply message");
-          }
-          if (!payload.parent && !(await Message.exists(replySourceFilter(replyToId, authenticatedUserId, payload.receiver_id)))) {
-            return ackError(ack, "The message you replied to is no longer available");
-          }
-        }
-
-        // if (!allowedMimeTypes.has(payload.type)) {
-        //   return ackError(ack, "Unsupported file type");
-        // }
-
-        if (!Number.isFinite(payload.size) || payload.size <= 0) {
-          return ackError(ack, "Invalid file size");
-        }
-
-        const expectedPrefix = `${process.env.ROOT}/messages/${authenticatedUserId}/${payload.receiver_id}/attachments`;
-
-        if (!payload.public_id.startsWith(expectedPrefix)) {
-          return ackError(ack, "Invalid upload ownership");
-        }
-
-        // Confirm that the asset really exists in Cloudinary.
-        const asset = await cloudinary.uploader.explicit(payload.public_id, {
-          resource_type: payload.resource_type,
-          type: "upload",
-          tags: ["status_approved"],
-          action: "remove",
-        });
-        // Compare authoritative Cloudinary metadata.
-        if (
-          asset.public_id !== payload.public_id ||
-          asset.secure_url !== payload.url ||
-          asset.bytes !== payload.size
-        ) {
-          return ackError(ack, "Uploaded asset metadata could not be verified");
-        }
-        const RecStr = payload.receiver_id.toString();
-        const senStr = payload.sender_id.toString();
-        const receiverSocket = userSocketIds.get(payload.receiver_id);
-       
-        if (payload.parent) {
-          const cachedParent = await redisConnect.get(
-            `OnGoingUploadMessage-${payload.parent}`,
-          );
-
-          if (!cachedParent) {
-            const exists = await Message.exists({
-              _id: payload.parent,
-              sender_id: payload.sender_id,
-              receiver_id: payload.receiver_id,
-            });
-            if (!exists) {
-              return ackError(ack, "Parent message not found or unauthorized.");
-            }
-          } else {
-            const parsed = JSON.parse(cachedParent);
-            if (
-              parsed.sender_id.toString() !== senStr ||
-              parsed.receiver_id.toString() !== RecStr
-            ) {
-              return ackError(ack, "Unauthorized parent message access.");
-            }
-          }
-        }
-
-        // Validate recipient, conversation membership, parent message,
-        // and authorization inside this service as well.
-        const attachment = {
+        attachments.push({
           url: asset.secure_url,
-          thumbnail: payload.thumbnail,
+          thumbnail: file.resource_type === "image" ? asset.secure_url.replace("/upload/", "/upload/e_blur:1000,q_10,w_200/") : null,
           public_id: asset.public_id,
-          type: payload.type,
-          resource_type: payload.resource_type,
-          format: payload.format,
-          name: payload.name,
-          created_at: payload.created_at,
-          size: payload.size,
-          tags: asset.tags,
-          message: payload.message,
-        };
-
-        let messageDoc;
-        const isNewMessage = !payload.parent;
-        if (!isNewMessage) {
-          messageDoc = await Message.findOneAndUpdate(
-            {
-              _id: payload.parent,
-              sender_id: authenticatedUserId,
-              receiver_id: payload.receiver_id,
-              deletedForEveryone: { $ne: true },
-              deletedFor: { $ne: authenticatedUserId },
-              inTrash: { $ne: authenticatedUserId },
-              ...(replyToId && { replyToId }),
-            },
-            {
-              $push: {
-                attachments: attachment,
-              },
-              ...(receiverSocket && {
-                $set: {
-                  seen: "semiseen",
-                },
-              }),
-            },
-            {
-              returnDocument: "after",
-            },
-          );
-          if (!messageDoc) {
-            return ackError(ack, "Could not update the parent message.");
-          }
-        } else {
-          const created = await Message.create({
-            sender_id: payload.sender_id,
-            receiver_id: payload.receiver_id,
-            content: payload.mainMessage ? payload.mainMessage : null,
-            ...(replyToId && { replyToId }),
-            attachments: [attachment],
-            seen: receiverSocket ? "semiseen" : "unseen",
-          });
-          messageDoc = created.toObject();
-        }
-        const sortedParticipants = [senStr, RecStr].sort();
-        await Promise.all([
-          !receiverSocket && isNewMessage
-            ? NotDelivered.updateOne(
-                { message_id: messageDoc._id },
-                {
-                  $setOnInsert: {
-                    sender_id: messageDoc.sender_id,
-                    receiver_id: messageDoc.receiver_id,
-                    message_id: messageDoc._id,
-                  },
-                },
-                { upsert: true },
-              )
-            : Promise.resolve(),
-          senStr === RecStr
-            ? Conversation.findOneAndUpdate(
-                { participants: sortedParticipants } as any,
-                {
-                  $pull: { hiddenFor: { $in: sortedParticipants } },
-                  $set: {
-                    [`lastMessage.${senStr}`]: messageDoc._id,
-                  },
-                  $setOnInsert: {
-                    participants: sortedParticipants,
-                    [`unreadCounts.${payload.sender_id}`]: [],
-                  },
-                },
-                { upsert: true },
-              )
-            : Conversation.findOneAndUpdate(
-                { participants: sortedParticipants } as any,
-                {
-                  $pull: { hiddenFor: { $in: sortedParticipants } },
-                  $set: {
-                    [`lastMessage.${senStr}`]: messageDoc._id,
-                    [`lastMessage.${RecStr}`]: messageDoc._id,
-                  },
-                  $setOnInsert: {
-                    participants: sortedParticipants,
-                    [`unreadCounts.${payload.sender_id}`]: [],
-                  },
-                  ...(isNewMessage && {
-                    $addToSet: {
-                      [`unreadCounts.${payload.receiver_id}`]: messageDoc._id,
-                    },
-                  }),
-                },
-                { upsert: true },
-              ),
-        ]);
-
-        const messageData = {
-          _id: messageDoc._id,
-          sender_id: messageDoc.sender_id.toString(),
-          receiver_id: messageDoc.receiver_id.toString(),
-          content: messageDoc.content,
-          seen: messageDoc.seen,
-          attachments: messageDoc.attachments,
-          createdAt: messageDoc.createdAt,
-          ...(messageDoc.replyToId && { replyToId: messageDoc.replyToId.toString() }),
-        };
-
-        // Adapt these fields to the return shape of your DB service.
-        ack(null, {
-          success: true,
-          messageData,
-          parent: messageDoc._id.toString(),
+          type: file.type,
+          resource_type: file.resource_type,
+          format: typeof asset.format === "string" ? asset.format : undefined,
+          name: file.name,
+          created_at: typeof asset.created_at === "string" ? new Date(asset.created_at) : undefined,
+          size: asset.bytes,
+          message: file.message,
         });
-
-        syncSentMessage(io, socket, messageData);
-
-        // Notify the recipient using your existing socket delivery logic.
-        // Do not broadcast globally; target the authenticated recipient's
-        // socket room and use the event name expected by your client.
-        if (receiverSocket?.size) {
-          void messageSenderProfile(authenticatedUserId, payload.receiver_id).then((senderDetail) => {
-            const devices = userSocketIds.get(payload.receiver_id);
-            if (devices?.size) io.to([...devices]).emit("newAttachment", { messageData, senderDetail });
-          }).catch(() => console.error("Attachment notification failed"));
-        }
-      } catch (error) {
-        console.error("File message creation failed:", error);
-        ackError(
-          ack,
-          error instanceof Error
-            ? error.message
-            : "Could not create file message",
-        );
       }
-    },
-  );
+
+      const online = Boolean(userSocketIds.get(recipient)?.size);
+      const seen = owner === recipient ? "seen" : online ? "semiseen" : "unseen";
+      const messageId = new mongoose.Types.ObjectId();
+      const message = await mongoose.connection.transaction(async (session) => {
+        const claim = await AttachmentUpload.updateOne({ _id: key, owner, status: "pending", issuedIds: upload.issuedIds }, {
+          $set: { status: "sent", messageId, expiresAt: uploadRecordExpiry() },
+          $unset: { cleanupAt: "" },
+        }, { session });
+        if (!claim.modifiedCount) return null;
+        if (replyToId && !(await Message.exists(replySourceFilter(replyToId, owner, recipient)).session(session))) {
+          throw new Error("The message you replied to is no longer available.");
+        }
+        const [created] = await Message.create([{
+          _id: messageId, sender_id: owner, receiver_id: recipient, attachments,
+          content: content?.trim() || null, replyToId, seen,
+        }], { session });
+        const participants = [owner, recipient].sort().map((id) => new mongoose.Types.ObjectId(id));
+        await Conversation.updateOne({ participants }, {
+          $set: { [`lastMessage.${owner}`]: messageId, [`lastMessage.${recipient}`]: messageId },
+          $setOnInsert: { participants },
+          $pull: { hiddenFor: { $in: participants } },
+          ...(owner !== recipient && { $addToSet: { [`unreadCounts.${recipient}`]: messageId } }),
+        }, { session, upsert: true, setDefaultsOnInsert: false });
+        if (seen === "unseen") {
+          await NotDelivered.create([{ sender_id: owner, receiver_id: recipient, message_id: messageId }], { session });
+        }
+        return created.toObject();
+      });
+      if (!message) {
+        const settled = await AttachmentUpload.findById(key).lean();
+        if (settled?.status !== "sent") return respond(null, { success: false, message: "This upload was cancelled." });
+        const existing = await readMessage(settled.messageId);
+        return respond(null, { success: true, messageData: existing ? attachmentMessage(existing, owner, recipient) : undefined });
+      }
+
+      const messageData = attachmentMessage(message, owner, recipient);
+      respond(null, { success: true, messageData });
+      syncSentMessage(io, socket, messageData);
+      if (owner !== recipient && userSocketIds.get(recipient)?.size) {
+        void messageSenderProfile(owner, recipient).then(async (senderDetail) => {
+          const devices = userSocketIds.get(recipient);
+          if (devices?.size) io.to([...devices]).emit("newAttachment", { messageData, senderDetail });
+          if (seen === "unseen") await onOnlineChangeStatus(recipient, io);
+        }).catch(() => console.error("Attachment notification failed"));
+      }
+    } catch (error) {
+      console.error("Attachment message could not be finalized:", error);
+      return respond(null, { success: false, message: "Could not send attachments." });
+    }
+  });
 }

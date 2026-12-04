@@ -16,6 +16,8 @@ tests
 !/tests/call-history-frontend.test.cjs
 !/tests/chat-reliability.test.cjs
 !/tests/forward-messages.test.cjs
+!/tests/attachment-upload.test.cjs
+!/tests/attachment-upload.test.cjs
 !/tests/chat-session.test.cjs
 !/tests/starred-messages.test.cjs
 !/tests/call-audio.test.cjs

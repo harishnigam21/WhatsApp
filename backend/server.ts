@@ -15,6 +15,7 @@ import credentials from "./middlewares/credentials/credentials";
 import cookieParser from "cookie-parser";
 import User from "./models/User";
 import { registerFileUploadHandlers } from "./socket/handlers/fileUpload";
+import { cleanAttachmentUploads } from "./socket/services/attachmentUploads";
 import { sendMessage } from "./socket/handlers/sendMessage";
 import { seenAll } from "./socket/handlers/seenAll";
 import { markSeen } from "./socket/handlers/markSeen";
@@ -158,4 +159,7 @@ app.get("/", (req, res) =>
 server.listen(PORT, () =>
   console.log(`Backend Server is running at PORT No.-->> ${PORT}`),
 );
+setInterval(() => {
+  if (dependenciesReady()) void cleanAttachmentUploads().catch(() => console.error("Attachment cleanup failed"));
+}, 15_000).unref();
 export default server;

@@ -30,6 +30,8 @@ type AttachmentSectionProps = {
   setFiles: React.Dispatch<React.SetStateAction<Attachment[]>>;
   handleSendMessage: () => void;
   loading: boolean;
+  uploadPhase: "uploading" | "publishing" | "cancelling" | null;
+  cancelUpload: () => void;
   activeTransferFiles: TransferFiles;
   replyPreview?: React.ReactNode;
 };
@@ -39,6 +41,8 @@ export default function AttachmentSection({
   setFiles,
   handleSendMessage,
   loading,
+  uploadPhase,
+  cancelUpload,
   activeTransferFiles,
   replyPreview,
 }: AttachmentSectionProps) {
@@ -128,6 +132,10 @@ export default function AttachmentSection({
 
   // Close attachment section.
   const handleClose = () => {
+    if (uploadPhase === "uploading") {
+      cancelUpload();
+      return;
+    }
     if (loading) return;
 
     files.forEach((item) => {
@@ -199,7 +207,8 @@ export default function AttachmentSection({
           <div className="flex flex-nowrap justify-between gap-4 items-center w-full px-1 sm:px-3 my-4">
             <button
               type="button"
-              disabled={loading}
+              disabled={uploadPhase === "publishing" || uploadPhase === "cancelling"}
+              aria-label={uploadPhase === "publishing" ? "Sending attachments" : uploadPhase === "cancelling" ? "Cancelling upload" : loading ? "Cancel upload" : "Close attachment preview"}
               className="cursor-pointer disabled:opacity-40"
               onClick={handleClose}
             >
