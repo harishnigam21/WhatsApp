@@ -134,14 +134,20 @@ export const Login = async (req: Request, res: Response) => {
   }
   try {
     const decoded = await getAuth(app).verifyIdToken(token);
-    const uid = decoded.uid;
     const phoneNumber = decoded.phone_number;
-    const accountExist = await User.findOne({
-      fid: uid,
+    if (decoded.firebase?.sign_in_provider !== "phone" || typeof phoneNumber !== "string" ||
+      !/^\+[1-9]\d{6,14}$/.test(phoneNumber)) {
+      return res.status(401).json({ message: "Verify your phone number to sign in." });
+    }
+    // Phone OTP is the account credential. Prefer the indexed canonical number and support older records.
+    const accountExist = await User.findOne({ fullPhone: phoneNumber }) ?? await User.findOne({
       $expr: {
         $eq: [{ $concat: ["$phoneCode", "$phone"] }, phoneNumber],
       },
     });
+    if (accountExist?.fid !== decoded.uid && await User.exists({ fid: decoded.uid })) {
+      return res.status(409).json({ message: "This sign-in is linked to a different phone number." });
+    }
     if (!accountExist) {
       return res.status(401).json({
         message: "Need more Details to Continue",

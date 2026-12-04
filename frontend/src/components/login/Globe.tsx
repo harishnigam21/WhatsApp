@@ -1,7 +1,7 @@
 "use client";
 
 import { Canvas, useFrame } from "@react-three/fiber";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
 type GlobeProps = {
@@ -9,6 +9,22 @@ type GlobeProps = {
   color?: string;
   rotationSpeed?: number;
 };
+
+const contextOptions: WebGLContextAttributes = { antialias: true, alpha: true };
+
+function GlobeFallback({ color }: { color: string }) {
+  return (
+    <svg viewBox="0 0 100 100" className="size-full" aria-hidden="true">
+      <circle cx="50" cy="50" r="45" fill="#aae25f" stroke={color} strokeWidth="1.5" />
+      <g transform="rotate(-20 50 50)" fill="none" stroke={color} strokeWidth="1.5">
+        <ellipse cx="50" cy="50" rx="17" ry="45" />
+        <ellipse cx="50" cy="50" rx="32" ry="45" />
+        <ellipse cx="50" cy="50" rx="45" ry="20" />
+        <path d="M5 50h90" />
+      </g>
+    </svg>
+  );
+}
 
 function Tube({
   curve,
@@ -154,8 +170,35 @@ export default function Globe3D({
   color = "black",
   rotationSpeed = 0.35,
 }: GlobeProps) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const [canRenderGlobe, setCanRenderGlobe] = useState(false);
+
+  useEffect(() => {
+    const container = wrapper.current;
+    if (!container) return;
+    try {
+      const probe = document.createElement("canvas");
+      const context = probe.getContext("webgl2", contextOptions);
+      if (!context || context.isContextLost()) return;
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+      setCanRenderGlobe(true);
+    } catch {
+      return;
+    }
+    const useFallback = (event: Event) => {
+      // React Three Fiber intentionally releases its own context on unmount.
+      if (event.target instanceof HTMLCanvasElement && container.contains(event.target)) {
+        setCanRenderGlobe(false);
+      }
+    };
+    container.addEventListener("webglcontextlost", useFallback, true);
+    return () => container.removeEventListener("webglcontextlost", useFallback, true);
+  }, []);
+
   return (
     <div
+      ref={wrapper}
+      aria-hidden="true"
       style={{
         width: size,
         height: size,
@@ -163,19 +206,16 @@ export default function Globe3D({
         aspectRatio: "1 / 1",
       }}
     >
-      <Canvas
+      {canRenderGlobe ? <Canvas
         camera={{
           position: [0, 0, 4.8],
           fov: 38,
         }}
         dpr={[1, 2]}
-        gl={{
-          antialias: true,
-          alpha: true,
-        }}
+        gl={contextOptions}
       >
         <Scene color={color} rotationSpeed={rotationSpeed} />
-      </Canvas>
+      </Canvas> : <GlobeFallback color={color} />}
     </div>
   );
 }

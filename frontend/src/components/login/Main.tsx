@@ -19,10 +19,25 @@ import { useAppDispatch } from "@/redux/Store";
 import { useRouter } from "next/navigation";
 import { FirebaseError } from "firebase/app";
 
+const resendCooldown = 30_000;
+const resendWindow = 15 * 60_000;
+const maxCodes = 4;
+
+function clearCaptcha(challenge: { verifier: RecaptchaVerifier; element: HTMLElement } | null) {
+  if (!challenge) return;
+  try {
+    challenge.verifier.clear();
+  } finally {
+    challenge.element.remove();
+  }
+}
+
 export default function Main({ locked = false, invitation }: { locked?: boolean; invitation?: string }) {
   const [sendOTPLoading, setSendOTPLoading] = useState<boolean>(false);
   const otpSending = useRef(false);
-  const resendAfter = useRef(0);
+  const sentAt = useRef<number[]>([]);
+  const captchaHost = useRef<HTMLDivElement>(null);
+  const challengeRef = useRef<{ verifier: RecaptchaVerifier; element: HTMLElement } | null>(null);
   const [loginLoading, setLoginLoading] = useState<boolean>(false);
   const { sendRequest: saveInfoRequest, loading: saveInfoLoading } = useApi();
   const { sendRequest: loginRequest } = useApi();
@@ -36,63 +51,45 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
   const [Pic, setPic] = useState<File | null>(null);
   const [Banner, setBanner] = useState<File | null>(null);
   const [Bio, setBio] = useState<string>("");
-  const [timer, setTimer] = useState<number>(30);
-  const [timerStatus, setTimerStatus] = useState<"start" | "stop">("stop");
+  const [timer, setTimer] = useState(0);
+  const [resendAfter, setResendAfter] = useState(0);
   const [otp, setOTP] = useState<OTPState>(Array(6).fill("") as OTPState);
   const [stoken, setsToken] = useState<string | null>(null);
-  const [resendStatus, setResendStatus] = useState<boolean>(false);
   const [confirmationResult, setConfirmationResult] =
     useState<ConfirmationResult | null>(null);
   const router = useRouter();
   const dispatch = useAppDispatch();
   useEffect(() => {
-    if (timerStatus === "stop") return;
-
-    const resend = setInterval(() => {
-      setTimer((prev) => {
-        if (prev <= 1) {
-          setTimerStatus("stop");
-          setResendStatus(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(resend);
-  }, [timerStatus]);
+    if (!resendAfter) return;
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((resendAfter - Date.now()) / 1000));
+      setTimer(remaining);
+      if (!remaining) setResendAfter(0);
+    };
+    updateTimer();
+    const interval = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(interval);
+  }, [resendAfter]);
+  useEffect(() => () => {
+    const challenge = challengeRef.current;
+    challengeRef.current = null;
+    clearCaptcha(challenge);
+  }, []);
   const handleWrongNumber = () => {
     setMobileNumber(null);
     setCountryCode(null);
     setVerifyOTP(false);
     setMoreDetails(false);
   };
-  // Setup reCAPTCHA container
-  const setupRecaptcha = async (): Promise<RecaptchaVerifier> => {
-    if (!window.recaptchaVerifier) {
-      const verifier = new RecaptchaVerifier(
-        "recaptcha-container",
-        {
-          size: "invisible",
-          callback: () => {},
-        },
-        auth,
-      );
-      window.recaptchaVerifier = verifier;
-    }
-    await window.recaptchaVerifier.render();
-    return window.recaptchaVerifier;
-  };
-
-  //handleSendOTP new
   const handleSendOTP = async () => {
     if (otpSending.current) return;
-    if (Date.now() < resendAfter.current) {
+    if (Date.now() < resendAfter) {
       toast.error("Please wait before requesting another code.");
       return;
     }
     otpSending.current = true;
     setSendOTPLoading(true);
+    let captchaElement: HTMLDivElement | undefined;
     try {
       if (!countryCode) {
         toast.error("No country code selected");
@@ -106,32 +103,41 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
         toast.error("Invalid phone number");
         return;
       }
-      const appVerifier = await setupRecaptcha();
-      // Phone number must be in E.164 format, e.g., +919876543210
+      if (!captchaHost.current) throw new Error("Missing CAPTCHA container");
+      // Firebase clears its verifier but leaves invisible widget markup in the host element.
+      captchaElement = document.createElement("div");
+      captchaHost.current.appendChild(captchaElement);
+      const appVerifier = new RecaptchaVerifier(captchaElement, { size: "invisible" }, auth);
+      challengeRef.current = { verifier: appVerifier, element: captchaElement };
       const result = await signInWithPhoneNumber(
         auth,
         `${countryCode}${mobileNumber}`,
         appVerifier,
       );
       setConfirmationResult(result);
-      resendAfter.current = Date.now() + 30_000;
+      const now = Date.now();
+      const recent = sentAt.current.filter((time) => now - time < resendWindow);
+      recent.push(now);
+      sentAt.current = recent;
+      const nextAllowedAt = Math.max(now + resendCooldown, recent.length >= maxCodes ? recent[0] + resendWindow : 0);
+      setTimer(Math.ceil((nextAllowedAt - now) / 1000));
+      setResendAfter(nextAllowedAt);
       setVerifyOTP(true);
-      setTimerStatus("start");
-      setTimer(30);
-      setResendStatus(false);
       toast.success("OTP sent successfully!");
     } catch (error) {
-      let msg = "Failed to send OTP";
-      if (error instanceof FirebaseError) {
-        msg =
-          firebaseErrorMessages[error.code] ??
-          "Something went wrong. Please try again.";
+      const code = error instanceof FirebaseError ? error.code : undefined;
+      if (process.env.NODE_ENV === "development") {
+        console.info("Phone verification failed", code ?? (error instanceof Error ? error.name : "Unknown error"));
       }
-      console.log("Error sending OTP");
-      toast.error(msg);
+      toast.error(code ? firebaseErrorMessages[code] ?? "Couldn't send a verification code. Try again."
+        : "Couldn't start the verification challenge. Try again.");
     } finally {
+      const challenge = challengeRef.current;
+      challengeRef.current = null;
       otpSending.current = false;
       setSendOTPLoading(false);
+      if (challenge) clearCaptcha(challenge);
+      else captchaElement?.remove();
     }
   };
 
@@ -249,7 +255,7 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
             }
             router.push("/");
           } else {
-            if (responseData.moreDetails) {
+            if (responseData?.moreDetails === true) {
               setMoreDetails(true);
               return;
             }
@@ -258,9 +264,9 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
         },
       );
     } catch (error) {
-      let msg = "Invalid OTP. Please try again.";
-      console.log("Invalid OTP:", error);
-      toast.error(msg);
+      toast.error(error instanceof FirebaseError
+        ? firebaseErrorMessages[error.code] ?? "Couldn't verify the code. Try again."
+        : error instanceof Error ? error.message : "Couldn't sign in. Try again.");
     } finally {
       setLoginLoading(false);
     }
@@ -299,7 +305,7 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
           setAgree={setAgree}
           handleWrongNumber={handleWrongNumber}
           timer={timer}
-          resendStatus={resendStatus}
+          resendStatus={!resendAfter}
           handlSendOTP={handleSendOTP}
           sendOTPLoading={sendOTPLoading}
           handleVerifyOTP={handleVerifyOTP}
@@ -313,7 +319,7 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
           sendOTPLoading={sendOTPLoading}
         />
       )}
-      <div id="recaptcha-container"></div>
+      <div ref={captchaHost} />
     </>
   );
 }

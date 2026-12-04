@@ -206,7 +206,7 @@ export default function OTPVerify({
               )}
             </div>
           ) : (
-            <small className="">resend OTP ({timer}s)</small>
+            <small>Resend OTP in {timer >= 60 ? `${Math.floor(timer / 60)}m ${timer % 60}s` : `${timer}s`}</small>
           )}
         </div>
       </div>

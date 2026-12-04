@@ -74,3 +74,45 @@ test("logout proxy forwards only the refresh cookie and returns the browser expi
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(response.headers.getSetCookie(), upstreamHeaders.getSetCookie());
 });
+
+test("a verified existing phone opens its account even when Firebase issued a different UID", async (t) => {
+  const path = require.resolve("../backend/controllers/Auth.ts");
+  delete require.cache[path];
+  const profile = { _id: "existing-account", fid: "previous-firebase-uid", name: "Existing user" };
+  const verifiedPhone = "+12025550101";
+  let phone = verifiedPhone;
+  let conflict = false;
+  const load = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename === path) {
+      if (name === "firebase-admin/auth") return { getAuth: () => ({ verifyIdToken: async () => ({
+        uid: "current-firebase-uid", phone_number: phone, firebase: { sign_in_provider: "phone" },
+      }) }) };
+      if (name === "../models/User") return {
+        findOne: async (query) => query.fullPhone === verifiedPhone && phone === verifiedPhone ? profile : null,
+        exists: async () => conflict,
+        findByIdAndUpdate: async (id) => { assert.equal(id, profile._id); return profile; },
+      };
+      if (name === "jsonwebtoken") return { sign: () => "session-token" };
+      if (name === "../config/redis_connect") return { set: async () => {} };
+      if (["../utils/twilio", "../utils/firebase"].includes(name)) return {};
+    }
+    return load.call(this, name, parent, ...args);
+  });
+  const { Login } = require(path);
+  const cookies = [];
+  const response = {
+    cookie(name) { cookies.push(name); },
+    status(code) { this.code = code; return this; },
+    json(body) { return body; },
+  };
+  const request = { body: { token: "verified-token" } };
+  assert.equal((await Login(request, response)).user._id, profile._id);
+  assert.equal(response.code, 200);
+  assert.deepEqual(cookies, ["actk", "jwt"]);
+  phone = "+12025550102";
+  assert.equal((await Login(request, response)).moreDetails, true);
+  conflict = true;
+  assert.equal((await Login(request, response)).moreDetails, undefined);
+  assert.equal(response.code, 409);
+});

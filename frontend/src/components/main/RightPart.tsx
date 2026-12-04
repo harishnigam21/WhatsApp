@@ -23,6 +23,7 @@ import {
   ArrowLeft,
   X,
   Star,
+  StarOff,
   Trash,
   Forward,
   Download,
@@ -45,6 +46,7 @@ import {
   setSelectedFileIndex,
   setSelectedFor,
   starMsg,
+  unstarMsg,
 } from "@/redux/slices/ChatSlice";
 import AttachmentSection from "./AttachmentSection";
 import { cleanupOldMedia, getFromDB, saveToDB } from "@/utils/indexedDB";
@@ -99,7 +101,7 @@ export default function RightPart({
   const [forward, setForward] = useState<{ contactId: string; ids: string[] } | null>(null);
   const [starring, setStarring] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const { sendRequest: changeStar } = useApi<{ status: boolean }>();
+  const { sendRequest: changeStar } = useApi<{ ids: string[]; starred: boolean }>();
   const [files, setFiles] = useState<
     { file: File; URL: string; message: string }[]
   >([]);
@@ -158,21 +160,22 @@ export default function RightPart({
     setReply({ contactId, id });
     document.getElementById("messageInput")?.focus({ preventScroll: true });
   };
-  const starSelected = async () => {
+  const starSelected = async (starred: boolean) => {
     if (starring) return;
-    const candidates = selectedMessages.filter((message) => !message.starred);
+    const candidates = selectedMessages.filter((message) => Boolean(message.starred) !== starred);
     if (!candidates.length) return;
     setStarring(true);
     let succeeded = 0;
     try {
-      for (const message of candidates) {
-        const result = await changeStar(`api/message/star/${message._id}`);
-        if (!result.success || !result.data?.status) continue;
-        dispatch(starMsg({ id: message._id }));
-        succeeded++;
+      for (let start = 0; start < candidates.length; start += 100) {
+        const ids = candidates.slice(start, start + 100).map(({ _id }) => _id);
+        const result = await changeStar("api/message/stars", "PATCH", { ids, starred });
+        if (!result.success || !Array.isArray(result.data?.ids)) continue;
+        for (const id of result.data.ids) dispatch(starred ? starMsg({ id }) : unstarMsg({ id }));
+        succeeded += result.data.ids.length;
       }
-      if (succeeded > 0) playMessageSound("starred");
-      if (succeeded < candidates.length) toast.error("Some messages couldn't be starred.");
+      if (succeeded > 0 && starred) playMessageSound("starred");
+      if (succeeded < candidates.length) toast.error(starred ? "Some messages couldn't be starred." : "Some messages couldn't be unstarred.");
     } finally {
       setStarring(false);
     }
@@ -889,11 +892,11 @@ export default function RightPart({
               <div className="flex flex-nowrap items-center gap-4">
                 {[
                   {
-                    icon: Star,
-                    name: "Star",
-                    onClick: starSelected,
+                    icon: selectedMessages.some((message) => !message.starred) ? Star : StarOff,
+                    name: selectedMessages.some((message) => !message.starred) ? "Star selected" : "Unstar selected",
+                    onClick: () => void starSelected(selectedMessages.some((message) => !message.starred)),
                     loader: starring,
-                    disabled: !selectedMessages.some((message) => !message.starred),
+                    disabled: !selectedMessages.length,
                   },
                   {
                     icon: Trash,

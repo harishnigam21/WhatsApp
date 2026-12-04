@@ -2,6 +2,7 @@ import express from "express";
 import {
   deleteMsg,
   sendMsg,
+  setMessageStars,
   startMsg,
   unStartMsg,
 } from "../controllers/Message";
@@ -9,6 +10,7 @@ import jwtVerifier from "../middlewares/jwt/jwtVerifier";
 import { forwardMessages } from "../controllers/ForwardMessages";
 import { reportMessage, setMessagePin, setMessageReaction } from "../controllers/MessageActions";
 const router = express.Router();
+router.patch("/stars", jwtVerifier, setMessageStars);
 router.route("/:id").delete(jwtVerifier, deleteMsg);
 router.route("/send").post(jwtVerifier, sendMsg);
 router.route("/forward").post(jwtVerifier, forwardMessages);

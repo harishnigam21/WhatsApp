@@ -12,6 +12,33 @@ function notifyMessageStar(userId: string, id: string, starred: boolean) {
   if (devices?.size) io.to([...devices]).emit("messageStarUpdated", { id, starred });
 }
 
+export async function setMessageStars(req: AuthRequest, res: Response) {
+  const { ids, starred } = req.body ?? {};
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100 || typeof starred !== "boolean" ||
+    ids.some((id) => typeof id !== "string" || !mongoose.isObjectIdOrHexString(id))) {
+    return res.status(400).json({ message: "Invalid message selection." });
+  }
+  try {
+    const owner = new mongoose.Types.ObjectId(req.user!._id);
+    const filter = {
+      _id: { $in: ids },
+      $or: [{ sender_id: owner }, { receiver_id: owner }],
+      deletedForEveryone: { $ne: true },
+      deletedFor: { $ne: owner },
+      inTrash: { $ne: owner },
+    };
+    const updatedIds = await mongoose.connection.transaction(async (session) => {
+      const messages = await Message.find(filter).select("_id").session(session).lean();
+      await Message.updateMany(filter, starred ? { $addToSet: { starred: owner } } : { $pull: { starred: owner } }, { session, timestamps: false });
+      return messages.map(({ _id }) => String(_id));
+    });
+    for (const id of updatedIds) notifyMessageStar(String(owner), id, starred);
+    return res.json({ ids: updatedIds, starred });
+  } catch (error) {
+    return getServerError(res, error, "setMessageStars");
+  }
+}
+
 export const sendMsg = async (req: AuthRequest, res: Response) => {
   try {
     const { receiver_id, content } = req.body;

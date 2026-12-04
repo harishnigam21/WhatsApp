@@ -8,7 +8,7 @@ import { setInviteTemplate } from "@/redux/slices/LayoutSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { ArrowLeft, Copy, MessageSquare, Share2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useApi from "@/hooks/useApi";
 
 export interface InviteRecipient {
@@ -20,6 +20,32 @@ const flightPath =
   "M28 90 C28 48 76 48 100 90 C124 132 172 132 172 90 C172 48 124 48 100 90 C76 132 28 132 28 90";
 
 function InviteIllustration() {
+  const pathRef = useRef<SVGPathElement>(null);
+  const planeRef = useRef<SVGGElement>(null);
+
+  useEffect(() => {
+    const path = pathRef.current;
+    const plane = planeRef.current;
+    if (!path || !plane) return;
+
+    const length = path.getTotalLength();
+    if (!length) return;
+    let startedAt: number | undefined;
+    let frame: number;
+    const animate = (now: number) => {
+      startedAt ??= now;
+      const distance = ((now - startedAt) % 5000) / 5000 * length;
+      const position = path.getPointAtLength(distance);
+      const before = path.getPointAtLength((distance + length - 1) % length);
+      const after = path.getPointAtLength((distance + 1) % length);
+      const angle = Math.atan2(after.y - before.y, after.x - before.x) * 180 / Math.PI;
+      plane.setAttribute("transform", `translate(${position.x} ${position.y}) rotate(${angle})`);
+      frame = requestAnimationFrame(animate);
+    };
+    frame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   return (
     <svg
       aria-hidden
@@ -28,6 +54,7 @@ function InviteIllustration() {
       className="mx-auto h-36 w-full max-w-56 text-pri sm:h-40"
     >
       <path
+        ref={pathRef}
         d={flightPath}
         transform="rotate(-38 100 90)"
         stroke="currentColor"
@@ -48,14 +75,8 @@ function InviteIllustration() {
           className="motion-safe:animate-pulse"
         />
       </g>
-      <g transform="rotate(-38 100 90)" className="motion-reduce:hidden">
-        <g>
-          <animateMotion
-            dur="5s"
-            repeatCount="indefinite"
-            rotate="auto"
-            path={flightPath}
-          />
+      <g transform="rotate(-38 100 90)">
+        <g ref={planeRef} transform="translate(28 90) rotate(-90)">
           <path
             d="M-10 -6 L13 0 L-10 6 L-5 0 Z"
             fill="currentColor"
@@ -93,6 +114,7 @@ export default function InviteContact({
   const [canShare, setCanShare] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [showCopyField, setShowCopyField] = useState(false);
+  const [draft, setDraft] = useState<{ recipient: string; text: string } | null>(null);
   const visible = useAppSelector((store) => store.layout.mainLayout.rightpart);
   const dispatch = useAppDispatch();
   const router = useRouter();
@@ -122,7 +144,11 @@ export default function InviteContact({
   const appName = process.env.NEXT_PUBLIC_PROJECT_NAME || "the chat app";
   const label =
     recipient?.name?.trim() || recipient?.fullPhone || "this contact";
-  const message = `Join me on ${appName}: ${link}`;
+  const recipientName = recipient?.name?.trim();
+  const defaultNote = `Hi${recipientName ? ` ${recipientName}` : ""}! I'd love to chat with you on ${appName}. Use this link to join me.`;
+  const note = draft?.recipient === phone ? draft.text : defaultNote;
+  const shareText = note.trim() || defaultNote;
+  const message = `${shareText}\n\n${link}`;
   const localLink =
     link && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(link).hostname);
 
@@ -139,7 +165,7 @@ export default function InviteContact({
 
   const shareInvitation = async () => {
     try {
-      await navigator.share({ text: `Join me on ${appName}`, url: link });
+      await navigator.share({ text: shareText, url: link });
       setFeedback("Invitation shared.");
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
@@ -182,6 +208,18 @@ export default function InviteContact({
             </p>
           )}
         </div>
+        <label className="block space-y-1.5 text-left text-sm font-medium">
+          <span>Invitation message</span>
+          <textarea
+            rows={3}
+            value={note}
+            onChange={(event) => {
+              setDraft({ recipient: phone, text: event.currentTarget.value });
+              setFeedback("");
+            }}
+            className="w-full resize-y rounded-xl border border-borderhl/50 bg-bgpri px-3 py-2 text-sm font-normal focus-visible:outline-2 focus-visible:outline-pri"
+          />
+        </label>
         <div className="grid gap-2">
           {!link && (issueFailed ? (
             <button type="button" className="text-sm font-semibold text-pri" onClick={() => {
