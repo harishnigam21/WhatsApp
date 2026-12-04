@@ -1,6 +1,7 @@
 "use client";
 
-import { mediaList } from "@/assets/scripts/mediaList";
+import { ChatWallpaper } from "@/components/chat/ChatWallpaper";
+import { useChatWallpaper } from "@/hooks/useChatWallpaper";
 import { sendText } from "@/redux/slices/SocketSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { lastSeen } from "@/utils/dateFormats";
@@ -87,6 +88,7 @@ export default function RightPart({
   const [contactInfoSearch, setContactInfoSearch] = useState(false);
   const preference = useAppSelector((state) => selectedContact ? state.chat.preferences?.[selectedContact._id] : undefined);
   const chatTheme = preference?.theme;
+  const wallpaper = useChatWallpaper(userId, selectedContact?._id);
   const [input, setInput] = useState<string>("");
   const [files, setFiles] = useState<
     { file: File; URL: string; message: string }[]
@@ -687,13 +689,8 @@ export default function RightPart({
         </div>
       </div>
       {/* body */}
-      <article className={`relative flex min-h-0 w-full flex-1 flex-col ${chatTheme === "slate" ? "bg-chat-slate" : chatTheme === "plum" ? "bg-chat-plum" : "bg-chat-canvas"}`}>
-        <div
-          className="chat-wallpaper pointer-events-none absolute inset-0 bg-contain bg-center bg-repeat opacity-10"
-          style={{
-            backgroundImage: `url(${mediaList?.wCover?.src || mediaList?.wCover})`,
-          }}
-        />
+      <article className="relative flex min-h-0 w-full flex-1 flex-col">
+        <ChatWallpaper theme={chatTheme} image={wallpaper.image} />
         <article className="relative flex min-h-0 w-full flex-1 flex-col bg-contain bg-center bg-repeat">
           {/* chat area */}
           <article

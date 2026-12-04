@@ -61,6 +61,20 @@ body {
   --color-read-receipt: #1464a4;
 }
 
+.chat-texture-slate {
+  --thread: color-mix(in srgb, var(--color-txpri) 10%, transparent);
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 2px, var(--thread) 2px 3px, transparent 3px 5px),
+    repeating-linear-gradient(90deg, transparent 0 3px, var(--thread) 3px 4px, transparent 4px 7px);
+}
+
+.chat-texture-plum {
+  --wave: color-mix(in srgb, var(--color-txpri) 12%, transparent);
+  background-image:
+    repeating-radial-gradient(ellipse at 50% 0%, transparent 0 9px, var(--wave) 10px 11px, transparent 12px 19px);
+  background-size: 118px 62px;
+}
+
 [data-theme="light"] .chat-wallpaper {
   filter: invert(1);
   opacity: 0.05;

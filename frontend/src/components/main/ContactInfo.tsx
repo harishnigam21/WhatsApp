@@ -1,5 +1,7 @@
 import { useUnFocus } from "@/hooks/useUnFocus";
 import useApi from "@/hooks/useApi";
+import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
+import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { updateChatPreference, type ChatPreference, type MessageType, type selectedContactType } from "@/redux/slices/ChatSlice";
 import { ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
@@ -59,7 +61,10 @@ function ContactInfoContent({ contact, close, initialView }: {
   const [input, setInput] = useState("");
   const [feedback, setFeedback] = useState("");
   const preference = useAppSelector((state) => state.chat.preferences?.[contact._id]);
-  const isSelf = useAppSelector((state) => state.user.userInfo?._id === contact._id);
+  const owner = useAppSelector((state) => state.user.userInfo?._id);
+  const isSelf = owner === contact._id;
+  const wallpaper = useChatWallpaper(owner, contact._id);
+  const [savingWallpaper, setSavingWallpaper] = useState(false);
   const dispatch = useAppDispatch();
   const router = useRouter();
   const prefs = useApi<ChatPreference>();
@@ -81,6 +86,23 @@ function ContactInfoContent({ contact, close, initialView }: {
     }
     dispatch(updateChatPreference(result.data));
     return true;
+  };
+
+  const updateWallpaper = async (file: File | null) => {
+    setFeedback("");
+    setSavingWallpaper(true);
+    try {
+      wallpaper.save(file ? await prepareChatWallpaper(file) : null);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Couldn’t update the wallpaper.");
+    } finally {
+      setSavingWallpaper(false);
+    }
+  };
+
+  const selectTheme = async (theme: ChatPreference["theme"]) => {
+    if (theme !== (preference?.theme ?? "default") && !(await savePreference({ theme }))) return;
+    if (wallpaper.image) await updateWallpaper(null);
   };
 
   const saveName = async () => {
@@ -214,14 +236,40 @@ function ContactInfoContent({ contact, close, initialView }: {
         </form>
       )}
       {view === "theme" && (
-        <div className="space-y-2 p-4">
-          {([ ["default", "bg-bgpri"], ["slate", "bg-chat-slate"], ["plum", "bg-chat-plum"] ] as const).map(([theme, swatch]) => (
-            <button key={theme} type="button" aria-pressed={(preference?.theme ?? "default") === theme} disabled={prefs.loading} onClick={() => void savePreference({ theme })} className="flex w-full items-center gap-3 rounded-2xl border border-borderhl/40 bg-bgsec p-3 text-left text-sm capitalize hover:bg-borderhl/25 aria-pressed:border-pri/50">
-              <span aria-hidden className={`size-9 rounded-xl border border-borderhl/50 ${swatch}`} />
-              <span className="flex-1">{theme}</span>
-              {(preference?.theme ?? "default") === theme && <Check size={18} aria-hidden className="text-pri" />}
-            </button>
-          ))}
+        <div className="space-y-5 p-4">
+          <div className="grid grid-cols-3 gap-2">
+            {chatThemes.map(({ id, label }) => {
+              const active = !wallpaper.image && (preference?.theme ?? "default") === id;
+              return (
+                <button type="button" key={id} aria-pressed={active} disabled={prefs.loading || savingWallpaper} onClick={() => void selectTheme(id)} className={`overflow-hidden rounded-xl border bg-bgsec text-left text-xs font-medium hover:border-pri/60 focus-visible:outline-2 focus-visible:outline-pri ${active ? "border-pri" : "border-borderhl/50"}`}>
+                  <span className="relative block aspect-[4/3] overflow-hidden">
+                    <ChatWallpaper theme={id} />
+                    {active && <Check size={19} aria-hidden className="absolute right-1.5 top-1.5 rounded-full bg-pri p-0.5 text-on-pri" />}
+                  </span>
+                  <span className="block px-2 py-2">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <section className="space-y-3 rounded-2xl border border-borderhl/40 bg-bgsec p-3">
+            {wallpaper.image && <div className="relative h-28 overflow-hidden rounded-xl"><ChatWallpaper theme={preference?.theme} image={wallpaper.image} /></div>}
+            <label className="block text-sm font-medium">
+              {wallpaper.image ? "Replace wallpaper photo" : "Choose wallpaper photo"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={!owner || prefs.loading || savingWallpaper}
+                className="mt-2 block w-full text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-pri file:px-3 file:py-2 file:font-medium file:text-on-pri"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void updateWallpaper(file);
+                }}
+              />
+            </label>
+            <p className="text-xs text-txsec">Your photo is saved for this chat in this browser.</p>
+            {wallpaper.image && <button type="button" disabled={prefs.loading || savingWallpaper} onClick={() => void updateWallpaper(null)} className="rounded-lg px-2 py-1 text-sm text-danger hover:bg-borderhl/25">Remove photo</button>}
+          </section>
         </div>
       )}
       {view === "delete" && (
