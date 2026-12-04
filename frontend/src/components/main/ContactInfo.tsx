@@ -1,9 +1,10 @@
 import { useUnFocus } from "@/hooks/useUnFocus";
 import useApi from "@/hooks/useApi";
+import { useChatSettings } from "@/hooks/useChatSettings";
 import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
 import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
-import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { updateChatPreference, type ChatPreference, type MessageType, type selectedContactType } from "@/redux/slices/ChatSlice";
+import { useAppSelector } from "@/redux/Store";
+import { type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
 import { ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -12,9 +13,8 @@ import { MdPermMedia } from "react-icons/md";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import ContactMessageLibrary, { type LibraryView } from "./ContactMessageLibrary";
 
-type Page = { messages: MessageType[]; next: string | null };
 type View = "summary" | "edit" | "theme" | "list" | "delete" | "block" | "report" | LibraryView;
-type PreferenceChanges = Partial<Omit<ChatPreference, "contactId">>;
+export type ContactInfoView = "summary" | "search" | "theme" | "list";
 
 const fieldStyle = "mt-2 w-full rounded-xl border border-borderhl/40 bg-bgpri px-3 py-2.5 text-txpri outline-none focus:border-pri/70";
 const primaryButton = "rounded-xl bg-pri px-4 py-2.5 text-sm font-semibold text-on-pri transition-colors hover:bg-pri/85";
@@ -51,41 +51,61 @@ function Row({ icon, children, detail, onClick, danger, disabled, checked }: {
   );
 }
 
+function ProfilePhotoPreview({ src, name }: { src: string; name: string }) {
+  const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading");
+  return (
+    <div className="relative aspect-square w-full max-w-sm overflow-hidden rounded-2xl">
+      {status === "loading" && (
+        <div role="status" className="absolute inset-0 rounded-2xl bg-borderhl/35 motion-safe:animate-pulse">
+          <span className="sr-only">Loading profile photo</span>
+        </div>
+      )}
+      {status === "error" ? (
+        <p role="status" className="grid h-full place-items-center bg-bgsec px-4 text-center text-sm text-txsec">Couldn’t load the profile photo.</p>
+      ) : (
+        <Image
+          src={src}
+          fill
+          sizes="(max-width: 416px) calc(100vw - 32px), 384px"
+          alt={name}
+          loading="eager"
+          onLoad={() => setStatus("loaded")}
+          onError={() => setStatus("error")}
+          className={`object-contain ${status === "loading" ? "opacity-0" : ""}`}
+        />
+      )}
+    </div>
+  );
+}
+
 function ContactInfoContent({ contact, close, initialView }: {
   contact: selectedContactType;
   close: () => void;
-  initialView?: "search";
+  initialView?: ContactInfoView;
 }) {
   const [view, setView] = useState<View>(initialView ?? "summary");
   const [viewPic, setViewPic] = useState(false);
-  const [input, setInput] = useState("");
-  const [feedback, setFeedback] = useState("");
   const preference = useAppSelector((state) => state.chat.preferences?.[contact._id]);
+  const [input, setInput] = useState(initialView === "list" ? (preference?.list ?? "") : "");
+  const [feedback, setFeedback] = useState("");
   const owner = useAppSelector((state) => state.user.userInfo?._id);
   const isSelf = owner === contact._id;
   const wallpaper = useChatWallpaper(owner, contact._id);
   const [savingWallpaper, setSavingWallpaper] = useState(false);
-  const dispatch = useAppDispatch();
   const router = useRouter();
-  const prefs = useApi<ChatPreference>();
+  const settings = useChatSettings(contact._id, contact.name);
   const actions = useApi();
-  const messages = useApi<Page>();
-  const [exporting, setExporting] = useState(false);
   const api = `api/chat/${contact._id}`;
   const changeView = (next: View) => {
     setFeedback("");
     setView(next);
   };
 
-  const savePreference = async (changes: PreferenceChanges) => {
+  const savePreference: typeof settings.savePreference = async (changes) => {
     setFeedback("");
-    const result = await prefs.sendRequest(`${api}/preferences`, "PATCH", changes);
-    if (!result.success || !result.data) {
-      setFeedback("Couldn’t save the chat setting. Try again.");
-      return false;
-    }
-    dispatch(updateChatPreference(result.data));
-    return true;
+    const saved = await settings.savePreference(changes);
+    if (!saved) setFeedback("Couldn?t save the chat setting. Try again.");
+    return saved;
   };
 
   const updateWallpaper = async (file: File | null) => {
@@ -116,35 +136,8 @@ function ContactInfoContent({ contact, close, initialView }: {
   };
 
   const exportChat = async () => {
-    if (exporting) return;
-    setExporting(true);
     setFeedback("");
-    try {
-      const lines: string[][] = [];
-      let cursor: string | null = null;
-      do {
-        const target = cursor ? `${api}?limit=50&cursor=${encodeURIComponent(cursor)}` : `${api}?limit=50`;
-        const result = await messages.sendRequest(target);
-        const page = result.data;
-        if (!result.success || !page || !Array.isArray(page.messages) || (cursor && cursor === page.next)) throw new Error();
-        lines.push(page.messages.filter((message) => !message.deletedFor && !message.deletedForEveryone).map((message) => {
-          const sender = message.sender_id === contact._id ? contact.name : "You";
-          const attachments = message.attachments?.map(({ name }) => `[Attachment: ${name || "file"}]`).join(" ");
-          return `[${new Date(message.createdAt).toLocaleString()}] ${sender}: ${[message.content, attachments].filter(Boolean).join(" ")}`;
-        }));
-        cursor = page.next;
-      } while (cursor);
-      const url = URL.createObjectURL(new Blob([lines.reverse().flat().join("\n")], { type: "text/plain;charset=utf-8" }));
-      const download = document.createElement("a");
-      download.href = url;
-      download.download = "chat-history.txt";
-      download.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setFeedback("Couldn’t export the chat. Try again.");
-    } finally {
-      setExporting(false);
-    }
+    if (!(await settings.exportChat())) setFeedback("Couldn?t export the chat. Try again.");
   };
 
   const deleteChat = async () => {
@@ -201,14 +194,14 @@ function ContactInfoContent({ contact, close, initialView }: {
             <Row icon={<Star size={19} />} onClick={() => changeView("starred")}>Starred messages</Row>
           </SettingsGroup>
           <SettingsGroup title="Chat settings">
-            <Row icon={<Bell size={19} />} checked={preference?.muted ?? false} disabled={prefs.loading} onClick={() => void savePreference({ muted: !preference?.muted })}>Mute notifications</Row>
-            <Row icon={<Shield size={19} />} detail={preference?.restricted ? "In Restricted" : "Off"} disabled={prefs.loading} onClick={() => void savePreference({ restricted: !preference?.restricted })}>{preference?.restricted ? "Unrestrict chat" : "Restrict chat"}</Row>
+            <Row icon={<Bell size={19} />} checked={preference?.muted ?? false} disabled={settings.savingPreference} onClick={() => void savePreference({ muted: !preference?.muted })}>Mute notifications</Row>
+            <Row icon={<Shield size={19} />} detail={preference?.restricted ? "In Restricted" : "Off"} disabled={settings.savingPreference} onClick={() => void savePreference({ restricted: !preference?.restricted })}>{preference?.restricted ? "Unrestrict chat" : "Restrict chat"}</Row>
             <Row icon={<Palette size={19} />} onClick={() => changeView("theme")}>Chat theme</Row>
-            <Row icon={<Heart size={19} />} disabled={prefs.loading} onClick={() => void savePreference({ favorite: !preference?.favorite })}>{preference?.favorite ? "Remove from favorites" : "Add to favorites"}</Row>
+            <Row icon={<Heart size={19} />} disabled={settings.savingPreference} onClick={() => void savePreference({ favorite: !preference?.favorite })}>{preference?.favorite ? "Remove from favorites" : "Add to favorites"}</Row>
             <Row icon={<BookCopy size={19} />} detail={preference?.list || undefined} onClick={() => { setInput(preference?.list ?? ""); changeView("list"); }}>Chat list</Row>
           </SettingsGroup>
           <SettingsGroup title="Chat management">
-            <Row icon={<Download size={19} />} disabled={exporting} onClick={() => void exportChat()}>{exporting ? "Exporting chat…" : "Export chat"}</Row>
+            <Row icon={<Download size={19} />} disabled={settings.exporting} onClick={() => void exportChat()}>{settings.exporting ? "Exporting chat…" : "Export chat"}</Row>
             {!isSelf && (
               <>
                 <Row icon={<Ban size={19} />} danger onClick={() => changeView("block")}>{preference?.blocked ? "Unblock contact" : "Block contact"}</Row>
@@ -232,7 +225,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             <input value={input} required={view === "edit"} maxLength={view === "edit" ? 80 : 32} onChange={(event) => setInput(event.target.value)} className={fieldStyle} />
           </label>
           {view === "list" && <p className="text-xs text-txpri/70">Clear the name to remove this chat from the list.</p>}
-          <button type="submit" disabled={prefs.loading || actions.loading} className={primaryButton}>Save</button>
+          <button type="submit" disabled={settings.savingPreference || actions.loading} className={primaryButton}>Save</button>
         </form>
       )}
       {view === "theme" && (
@@ -241,7 +234,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             {chatThemes.map(({ id, label }) => {
               const active = !wallpaper.image && (preference?.theme ?? "default") === id;
               return (
-                <button type="button" key={id} aria-pressed={active} disabled={prefs.loading || savingWallpaper} onClick={() => void selectTheme(id)} className={`overflow-hidden rounded-xl border bg-bgsec text-left text-xs font-medium hover:border-pri/60 focus-visible:outline-2 focus-visible:outline-pri ${active ? "border-pri" : "border-borderhl/50"}`}>
+                <button type="button" key={id} aria-pressed={active} disabled={settings.savingPreference || savingWallpaper} onClick={() => void selectTheme(id)} className={`overflow-hidden rounded-xl border bg-bgsec text-left text-xs font-medium hover:border-pri/60 focus-visible:outline-2 focus-visible:outline-pri ${active ? "border-pri" : "border-borderhl/50"}`}>
                   <span className="relative block aspect-[4/3] overflow-hidden">
                     <ChatWallpaper theme={id} />
                     {active && <Check size={19} aria-hidden className="absolute right-1.5 top-1.5 rounded-full bg-pri p-0.5 text-on-pri" />}
@@ -258,7 +251,7 @@ function ContactInfoContent({ contact, close, initialView }: {
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                disabled={!owner || prefs.loading || savingWallpaper}
+                disabled={!owner || settings.savingPreference || savingWallpaper}
                 className="mt-2 block w-full text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-pri file:px-3 file:py-2 file:font-medium file:text-on-pri"
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
@@ -268,7 +261,7 @@ function ContactInfoContent({ contact, close, initialView }: {
               />
             </label>
             <p className="text-xs text-txsec">Your photo is saved for this chat in this browser.</p>
-            {wallpaper.image && <button type="button" disabled={prefs.loading || savingWallpaper} onClick={() => void updateWallpaper(null)} className="rounded-lg px-2 py-1 text-sm text-danger hover:bg-borderhl/25">Remove photo</button>}
+            {wallpaper.image && <button type="button" disabled={settings.savingPreference || savingWallpaper} onClick={() => void updateWallpaper(null)} className="rounded-lg px-2 py-1 text-sm text-danger hover:bg-borderhl/25">Remove photo</button>}
           </section>
         </div>
       )}
@@ -281,7 +274,7 @@ function ContactInfoContent({ contact, close, initialView }: {
       {view === "block" && (
         <div className="space-y-3 p-4">
           <p className="text-sm">{preference?.blocked ? "Allow new messages and calls with this contact again?" : "Stop new messages and calls between you and this contact?"}</p>
-          <button type="button" disabled={prefs.loading} onClick={() => void savePreference({ blocked: !preference?.blocked }).then((saved) => { if (saved) changeView("summary"); })} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">{preference?.blocked ? "Unblock contact" : "Block contact"}</button>
+          <button type="button" disabled={settings.savingPreference} onClick={() => void savePreference({ blocked: !preference?.blocked }).then((saved) => { if (saved) changeView("summary"); })} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">{preference?.blocked ? "Unblock contact" : "Block contact"}</button>
         </div>
       )}
       {view === "report" && (
@@ -296,7 +289,7 @@ function ContactInfoContent({ contact, close, initialView }: {
       {viewPic && contact.pic && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-bgpri/90 p-4" onClick={() => setViewPic(false)}>
           <button type="button" aria-label="Close profile photo" className="absolute right-4 top-4 rounded-full p-2"><X size={25} /></button>
-          <div className="relative aspect-square w-full max-w-sm"><Image src={contact.pic} fill sizes="384px" alt={contact.name} className="object-contain" /></div>
+          <ProfilePhotoPreview key={contact.pic} src={contact.pic} name={contact.name} />
         </div>
       )}
     </>
@@ -305,11 +298,11 @@ function ContactInfoContent({ contact, close, initialView }: {
 
 export default function ContactInfo({ setContactInfo, initialView }: {
   setContactInfo: React.Dispatch<React.SetStateAction<boolean>>;
-  initialView?: "search";
+  initialView?: ContactInfoView;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const contact = useAppSelector((state) => state.chat.selectedContact);
-  useUnFocus(["forContactInfo", "openChatSearch"], setContactInfo, ref);
+  useUnFocus(["forContactInfo", "openChatSearch", "rightellipsis", "rightpart-menu"], setContactInfo, ref);
   if (!contact) return null;
   return (
     <div ref={ref} className="h-full overflow-y-auto border-l border-borderhl/40 bg-bgtri text-txpri shadow-2xl scrollbar-thin scrollbar-thumb-borderhl/50">

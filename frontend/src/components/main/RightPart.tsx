@@ -57,7 +57,7 @@ import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import RightPartPane from "./RightPartPane";
 const noPendingText = {};
 import { handleDeleteMessage } from "@/services/MessageDelete";
-import ContactInfo from "./ContactInfo";
+import ContactInfo, { type ContactInfoView } from "./ContactInfo";
 import { NextMessages } from "@/services/NextMessages";
 import { FullLoading } from "@/app/(main)/[cid]/loading";
 import InviteContact, { type InviteRecipient } from "../contact/InviteContact";
@@ -85,7 +85,9 @@ export default function RightPart({
   const [showAttachOptions, setShowAttachOptions] = useState<boolean>(false);
   const [switchTextArea, setSwitchTextArea] = useState<boolean>(false);
   const [contactInfo, setContactInfo] = useState<boolean>(false);
-  const [contactInfoSearch, setContactInfoSearch] = useState(false);
+  const [contactInfoEntry, setContactInfoEntry] = useState<{ view: ContactInfoView; revision: number; contactId: string }>({
+    view: "summary", revision: 0, contactId: "",
+  });
   const preference = useAppSelector((state) => selectedContact ? state.chat.preferences?.[selectedContact._id] : undefined);
   const chatTheme = preference?.theme;
   const wallpaper = useChatWallpaper(userId, selectedContact?._id);
@@ -581,6 +583,10 @@ export default function RightPart({
     return <InviteContact recipient={inviteRecipient} />;
   }
   if (!selectedContact) return;
+  const openContactInfo = (view: ContactInfoView) => {
+    setContactInfoEntry((previous) => ({ view, revision: previous.revision + 1, contactId: selectedContact._id }));
+    setContactInfo(true);
+  };
 
   return (
     <RightPartPane
@@ -599,8 +605,7 @@ export default function RightPart({
           id="forContactInfo"
           title="Contact info"
           onClick={() => {
-            setContactInfoSearch(false);
-            setContactInfo(true);
+            openContactInfo("summary");
           }}
         >
           <div
@@ -659,7 +664,7 @@ export default function RightPart({
               type="button"
               disabled={item.name === "Video Call"}
               id={item.name === "Search" ? "openChatSearch" : undefined}
-              onClick={() => { setContactInfoSearch(true); setContactInfo(true); }}
+              onClick={() => openContactInfo("search")}
               aria-label={item.name}
               title={item.name}
               key={`rightbar/up_part/icon/${i}`}
@@ -669,20 +674,25 @@ export default function RightPart({
             </button>
           ))}
           <div title="Menu" className="flex flex-col relative">
-            <div
+            <button
+              type="button"
               id="rightellipsis"
+              aria-label="Chat menu"
+              aria-expanded={options}
               className="hover:bg-borderhl/30 active:bg-borderhl/30 rounded-full p-2.5 cursor-pointer transition-all"
               onClick={() => {
                 setOptions((prev) => !prev);
               }}
             >
               <EllipsisVertical className="size-5" />
-            </div>
+            </button>
             {options && (
               <RightPartMenu
-                optionItem={optionItem}
+                key={selectedContact._id}
+                contactId={selectedContact._id}
+                contactName={selectedContact.name}
                 setOptions={setOptions}
-                setContactInfo={(value) => { setContactInfoSearch(false); setContactInfo(value); }}
+                openContactInfo={openContactInfo}
               />
             )}
           </div>
@@ -919,12 +929,12 @@ export default function RightPart({
           activeTransferFiles={activeTransferFiles}
         />
       )}
-      {contactInfo && (
+      {contactInfo && contactInfoEntry.contactId === selectedContact._id && (
         <article className="absolute right-0 top-0 min-w-9/10 max-w-140 sm:min-w-100 lg:min-w-120 sm:max-w-160 h-full z-15 bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_30%)]">
           <ContactInfo
             setContactInfo={setContactInfo}
-            initialView={contactInfoSearch ? "search" : undefined}
-            key={contactInfoSearch ? "search" : "info"}
+            initialView={contactInfoEntry.view}
+            key={contactInfoEntry.revision}
           />
         </article>
       )}
