@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import useApi from "@/hooks/useApi";
 import type { MessageType } from "@/redux/slices/ChatSlice";
 
-export type LibraryView = "media" | "links" | "docs" | "starred" | "search";
+export type LibraryView = "media" | "links" | "docs" | "starred" | "pinned" | "search";
 type MessagePage = { messages: MessageType[]; next: string | null };
 
 const labels: Record<LibraryView, string> = {
-  media: "Media", links: "Links", docs: "Docs", starred: "Starred messages", search: "Search messages",
+  media: "Media", links: "Links", docs: "Docs", starred: "Starred messages", pinned: "Pinned messages", search: "Search messages",
 };
 
 function webUrl(value: string) {
@@ -70,7 +70,7 @@ function MessageResults({ contactId, view, query }: { contactId: string; view: L
             return href && <a key={link} href={href} target="_blank" rel="noreferrer" className="block break-all text-sm text-pri underline">{link}</a>;
           }) : (
             <>
-              {(view === "search" || view === "starred") && <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>}
+              {(view === "search" || view === "starred" || view === "pinned") && <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>}
               <AttachmentLinks message={message} view={view} />
             </>
           )}

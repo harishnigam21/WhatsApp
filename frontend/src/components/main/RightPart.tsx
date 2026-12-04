@@ -1,7 +1,11 @@
 "use client";
 
 import { ChatWallpaper } from "@/components/chat/ChatWallpaper";
+import ForwardMessages from "@/components/chat/ForwardMessages";
+import { MessageActionsContext } from "@/components/chat/MessageActionsContext";
+import { ReplyPreview } from "@/components/chat/ReplyPreview";
 import { useChatWallpaper } from "@/hooks/useChatWallpaper";
+import useApi from "@/hooks/useApi";
 import { sendText } from "@/redux/slices/SocketSlice";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { lastSeen } from "@/utils/dateFormats";
@@ -43,9 +47,10 @@ import {
   MessageType,
   setSelectedFileIndex,
   setSelectedFor,
+  starMsg,
 } from "@/redux/slices/ChatSlice";
 import AttachmentSection from "./AttachmentSection";
-import { cleanupOldMedia, saveToDB } from "@/utils/indexedDB";
+import { cleanupOldMedia, getFromDB, saveToDB } from "@/utils/indexedDB";
 import toast from "react-hot-toast";
 import { SiVlcmediaplayer } from "react-icons/si";
 import { updateMainLayout } from "@/redux/slices/LayoutSlice";
@@ -62,6 +67,7 @@ import { NextMessages } from "@/services/NextMessages";
 import { FullLoading } from "@/app/(main)/[cid]/loading";
 import InviteContact, { type InviteRecipient } from "../contact/InviteContact";
 import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
+import { playMessageSound } from "@/services/MessageAudio";
 
 export default function RightPart({
   children,
@@ -92,6 +98,11 @@ export default function RightPart({
   const chatTheme = preference?.theme;
   const wallpaper = useChatWallpaper(userId, selectedContact?._id);
   const [input, setInput] = useState<string>("");
+  const [reply, setReply] = useState<{ contactId: string; id: string } | null>(null);
+  const [forward, setForward] = useState<{ contactId: string; ids: string[] } | null>(null);
+  const [starring, setStarring] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const { sendRequest: changeStar } = useApi<{ status: boolean }>();
   const [files, setFiles] = useState<
     { file: File; URL: string; message: string }[]
   >([]);
@@ -122,8 +133,79 @@ export default function RightPart({
   const latestPendingId = pendingMessages.at(-1)?.id;
   const dispatch = useAppDispatch();
   const router = useRouter();
+  const activeReply = reply?.contactId === contactId ? reply : null;
+  const replyTarget = activeReply ? selectedContact?.messages.find(({ _id }) => _id === activeReply.id) : undefined;
+  const replyToId = replyTarget && !replyTarget.deletedFor && !replyTarget.deletedForEveryone && !replyTarget.inTrash
+    ? replyTarget._id : undefined;
+  const selectedMessages = selectedFor ? selectedContact?.messages.filter((message) =>
+    selectionFor.includes(message._id) && !message.deletedFor && !message.deletedForEveryone && !message.inTrash) ?? [] : [];
+  const openForward = (ids: string[]) => {
+    if (!ids.length || !contactId) return;
+    if (ids.length > 20) {
+      toast.error("Forward up to 20 messages at a time.");
+      return;
+    }
+    setForward({ contactId, ids });
+  };
+  const startReply = (id: string) => {
+    if (!contactId || preference?.blocked) return;
+    setReply({ contactId, id });
+    document.getElementById("messageInput")?.focus({ preventScroll: true });
+  };
+  const starSelected = async () => {
+    if (starring) return;
+    const candidates = selectedMessages.filter((message) => !message.starred);
+    if (!candidates.length) return;
+    setStarring(true);
+    let succeeded = 0;
+    try {
+      for (const message of candidates) {
+        const result = await changeStar(`api/message/star/${message._id}`);
+        if (!result.success || !result.data?.status) continue;
+        dispatch(starMsg({ id: message._id }));
+        succeeded++;
+      }
+      if (succeeded > 0) playMessageSound("starred");
+      if (succeeded < candidates.length) toast.error("Some messages couldn't be starred.");
+    } finally {
+      setStarring(false);
+    }
+  };
+  const downloadSelected = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    let failures = 0;
+    try {
+      for (const attachment of selectedMessages.flatMap((message) => message.attachments ?? [])) {
+        try {
+          let blob = (await getFromDB(attachment.url).catch(() => undefined))?.blob;
+          if (!blob) {
+            const response = await fetch(attachment.url);
+            if (!response.ok) throw new Error("Download failed");
+            blob = await response.blob();
+          }
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = attachment.name || "attachment";
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+          failures++;
+        }
+      }
+      if (failures) toast.error("Some attachments couldn't be downloaded.");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const handleSendMessage = async () => {
+    if (loading) return;
+    if (activeReply && !replyToId) {
+      toast.error("The original message is unavailable. Cancel the reply to send a new message.");
+      return;
+    }
     const content = input.trim();
     if (files.length === 0) {
       if (!content || !selectedContact) return;
@@ -369,7 +451,7 @@ export default function RightPart({
           created_at: data.created_at,
           size: data.bytes,
           tags: data.tags ?? [],
-          ...(index === 0 && { mainMessage: input }),
+          ...(index === 0 && { mainMessage: input, replyToId }),
         };
         const messageResponse = await emitWithAck<FileMessageResponse>(
           "upload-file",
@@ -429,7 +511,7 @@ export default function RightPart({
         }
       } else {
         if (!selectedContact) return;
-        dispatch(sendText({ id: crypto.randomUUID(), receiverId: selectedContact._id, content }));
+        dispatch(sendText({ id: crypto.randomUUID(), receiverId: selectedContact._id, content, replyToId }));
         setInput("");
         setSwitchTextArea(false);
       }
@@ -440,6 +522,7 @@ export default function RightPart({
       setLoading(false);
       setInput("");
       setFiles([]);
+      setReply((current) => current === reply ? null : current);
       dispatch(clearSelectedFileIndex());
     }
   };
@@ -583,6 +666,14 @@ export default function RightPart({
     return <InviteContact recipient={inviteRecipient} />;
   }
   if (!selectedContact) return;
+  const replyPreview = activeReply ? (
+    <div className="flex w-full items-center gap-2">
+      <ReplyPreview target={replyTarget} userId={userId} contactName={selectedContact.name} />
+      <button type="button" aria-label="Cancel reply" className="rounded-full p-2 text-txsec hover:bg-borderhl/30" onClick={() => setReply(null)}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>
+  ) : null;
   const openContactInfo = (view: ContactInfoView) => {
     setContactInfoEntry((previous) => ({ view, revision: previous.revision + 1, contactId: selectedContact._id }));
     setContactInfo(true);
@@ -739,11 +830,14 @@ export default function RightPart({
               )
             )}
             <div ref={messageContentRef} className="shrink-0">
-              {children}
+              <MessageActionsContext.Provider value={{ reply: startReply, forward: openForward, canReply: !preference?.blocked }}>
+                {children}
+              </MessageActionsContext.Provider>
               {pendingMessages.length > 0 && (
                 <div className="flex flex-col items-end gap-1 px-4 pb-4">
                   {pendingMessages.map((item) => (
                     <div key={item.id} className="max-w-[85%] rounded-xl bg-chat-out px-3 py-2 text-sm sm:max-w-[70%]">
+                      {item.replyToId && <ReplyPreview target={selectedContact.messages.find(({ _id }) => _id === item.replyToId)} userId={userId} contactName={selectedContact.name} />}
                       <p className="whitespace-pre-wrap break-words">{item.content}</p>
                       <div className="mt-1 flex items-center justify-end gap-2 text-xs" role="status">
                         {item.status === "sending" ? (
@@ -767,7 +861,7 @@ export default function RightPart({
             </div>
           </article>
           {/* input field */}
-          {preference?.blocked ? (
+          {preference?.blocked && !selectedFor ? (
             <p className="border-t border-borderhl/40 bg-bgsec p-3 text-center text-sm text-txpri/70">Unblock this contact in Contact Info to send messages.</p>
           ) : selectedFor ? (
             <div className="w-full py-5 px-3 flex items-center justify-between flex-nowrap bg-bgsec/90">
@@ -791,8 +885,9 @@ export default function RightPart({
                   {
                     icon: Star,
                     name: "Star",
-                    onClick: () => {},
-                    loader: false,
+                    onClick: starSelected,
+                    loader: starring,
+                    disabled: !selectedMessages.some((message) => !message.starred),
                   },
                   {
                     icon: Trash,
@@ -803,14 +898,16 @@ export default function RightPart({
                   {
                     icon: Forward,
                     name: "Forward",
-                    onClick: () => {},
+                    onClick: () => openForward(selectedMessages.map(({ _id }) => _id)),
                     loader: false,
+                    disabled: !selectedMessages.length,
                   },
                   {
                     icon: Download,
-                    name: "Download",
-                    onClick: () => {},
-                    loader: false,
+                    name: "Download attachments",
+                    onClick: downloadSelected,
+                    loader: downloading,
+                    disabled: !selectedMessages.some((message) => message.attachments?.length),
                   },
                 ].map((item, i) => {
                   if (item.loader) {
@@ -825,7 +922,9 @@ export default function RightPart({
                     return (
                       <button
                         onClick={item.onClick}
-                        disabled={selectionFor.length == 0}
+                        type="button"
+                        disabled={selectionFor.length === 0 || item.disabled}
+                        aria-label={item.name}
                         title={item.name}
                         className="cursor-pointer"
                         key={`selected/perform/operation/${i}`}
@@ -856,6 +955,7 @@ export default function RightPart({
               </div>
               <div className="w-full rounded-3xl bg-chat-composer">
                 <div className="flex flex-col flex-nowrap border border-borderhl/60 items-center w-full rounded-3xl p-1.5">
+                  {replyPreview && <div className="mb-1 w-full px-1.5 pt-1">{replyPreview}</div>}
                   {switchTextArea && (
                     <div className="p-1 h-fit overflow-hidden w-full">
                       <TextArea
@@ -927,6 +1027,7 @@ export default function RightPart({
           handleSendMessage={handleSendMessage}
           loading={loading}
           activeTransferFiles={activeTransferFiles}
+          replyPreview={replyPreview}
         />
       )}
       {contactInfo && contactInfoEntry.contactId === selectedContact._id && (
@@ -938,6 +1039,14 @@ export default function RightPart({
           />
         </article>
       )}
+      {forward && forward.contactId === contactId && <ForwardMessages
+        messageIds={forward.ids}
+        onClose={() => setForward(null)}
+        onForwarded={() => {
+          dispatch(setSelectedFor(false));
+          dispatch(clearSelectionFor());
+        }}
+      />}
     </RightPartPane>
   );
 }

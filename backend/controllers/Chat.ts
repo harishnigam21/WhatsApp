@@ -9,7 +9,7 @@ import redisConnect from "../config/redis_connect";
 import Contacts from "../models/Contacts";
 import { parseChatPage, encodeChatCursor } from "./chatPagination";
 
-const libraryViews = new Set(["media", "links", "docs", "starred", "search"]);
+const libraryViews = new Set(["media", "links", "docs", "starred", "pinned", "search"]);
 
 export const getChat = async (req: AuthRequest, res: Response) => {
   try {
@@ -74,6 +74,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           inTrash: { $nin: [currentUserId] },
           ...(view && { deletedFor: { $ne: currentUserId } }),
           ...(view === "starred" && { starred: currentUserId }),
+          ...(view === "pinned" && { pinnedBy: currentUserId }),
           ...(view === "media" && { attachments: { $elemMatch: { resource_type: { $in: ["image", "video"] } } } }),
           ...(view === "docs" && { attachments: { $elemMatch: { resource_type: { $nin: ["image", "video"] } } } }),
           ...(view === "links" && { content: /https?:\/\/[^\s<>]+/i }),
@@ -94,6 +95,35 @@ export const getChat = async (req: AuthRequest, res: Response) => {
         $limit: limit + 1,
       },
       {
+        $lookup: {
+          from: Message.collection.name,
+          localField: "replyToId",
+          foreignField: "_id",
+          pipeline: [
+            {
+              $match: {
+                deletedForEveryone: { $ne: true },
+                deletedFor: { $ne: currentUserId },
+                inTrash: { $ne: currentUserId },
+                $or: [
+                  { sender_id: currentUserId, receiver_id: targetId },
+                  { sender_id: targetId, receiver_id: currentUserId },
+                ],
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                senderId: "$sender_id",
+                content: { $ifNull: ["$content", null] },
+                hasAttachments: { $gt: [{ $size: { $ifNull: ["$attachments", []] } }, 0] },
+              },
+            },
+          ],
+          as: "replySource",
+        },
+      },
+      {
         $addFields: {
           isDeletedForMe: {
             $in: [currentUserId, { $ifNull: ["$deletedFor", []] }],
@@ -106,6 +136,17 @@ export const getChat = async (req: AuthRequest, res: Response) => {
           receiver_id: 1,
           seen: 1,
           createdAt: 1,
+          forwarded: 1,
+          reactions: { $cond: ["$isDeletedForMe", [], { $ifNull: ["$reactions", []] }] },
+          reactionRevision: { $ifNull: ["$reactionRevision", 0] },
+          pinned: {
+            $and: [
+              { $not: ["$isDeletedForMe"] },
+              { $in: [currentUserId, { $ifNull: ["$pinnedBy", []] }] },
+            ],
+          },
+          replyToId: { $cond: ["$isDeletedForMe", "$$REMOVE", "$replyToId"] },
+          replyPreview: { $cond: ["$isDeletedForMe", "$$REMOVE", { $arrayElemAt: ["$replySource", 0] }] },
           // Checks if currentUserId is inside the starred array
           starred: {
             $cond: {

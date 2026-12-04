@@ -9,6 +9,8 @@ import {
   bulkAddContact,
   requestChatSync,
   updateChatPreference,
+  updateMessagePin,
+  updateMessageReactions,
   starMsg,
   unstarMsg,
   updateChatUnread,
@@ -161,6 +163,12 @@ export const socketMiddleware: Middleware =
         socket.on("messageStarUpdated", ({ id, starred }: { id: string; starred: boolean }) => {
           store.dispatch(starred ? starMsg({ id }) : unstarMsg({ id }));
         });
+        socket.on("messageReactionsUpdated", (payload: Parameters<typeof updateMessageReactions>[0]) => {
+          if (socket === boundSocket) store.dispatch(updateMessageReactions(payload));
+        });
+        socket.on("messagePinUpdated", (payload: Parameters<typeof updateMessagePin>[0]) => {
+          if (socket === boundSocket) store.dispatch(updateMessagePin(payload));
+        });
         socket.on("chatPreferenceUpdated", (preference: Parameters<typeof updateChatPreference>[0]) => {
           store.dispatch(updateChatPreference(preference));
         });
@@ -265,7 +273,7 @@ export const socketMiddleware: Middleware =
       const outbox = () => (store.getState() as { socket: { outbox: Record<string, OutgoingMessage> } }).socket.outbox;
       const previous = outbox()[item.id];
       if (previous?.status === "sending") return;
-      if (previous && (previous.receiverId !== item.receiverId || previous.content !== item.content)) return;
+      if (previous && (previous.receiverId !== item.receiverId || previous.content !== item.content || previous.replyToId !== item.replyToId)) return;
       const result = next(action);
       const connection = socket;
       if (!connection?.connected) {
@@ -273,7 +281,7 @@ export const socketMiddleware: Middleware =
         return result;
       }
       connection.volatile.timeout(8000).emit("sendMessage", {
-        receiver_id: item.receiverId, content: item.content, clientMessageId: item.id,
+        receiver_id: item.receiverId, content: item.content, clientMessageId: item.id, replyToId: item.replyToId,
       }, (error: Error | null, ack?: { sendMessage?: { success: boolean; messageData?: MessageType } }) => {
         if (socket !== connection || !outbox()[item.id]) return;
         if (error || !ack?.sendMessage?.success || !ack.sendMessage.messageData) {

@@ -31,6 +31,7 @@ type AttachmentSectionProps = {
   handleSendMessage: () => void;
   loading: boolean;
   activeTransferFiles: TransferFiles;
+  replyPreview?: React.ReactNode;
 };
 
 export default function AttachmentSection({
@@ -39,6 +40,7 @@ export default function AttachmentSection({
   handleSendMessage,
   loading,
   activeTransferFiles,
+  replyPreview,
 }: AttachmentSectionProps) {
   const dispatch = useAppDispatch();
 
@@ -226,6 +228,7 @@ export default function AttachmentSection({
               <EllipsisVertical size={24} color="white" strokeWidth={1} />
             </button>
           </div>
+          {replyPreview && <div className="w-full px-3">{replyPreview}</div>}
 
           {/* File preview */}
           <div className="flex grow w-full items-center justify-center overflow-hidden">

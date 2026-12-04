@@ -11,6 +11,7 @@ import Conversation from "../../models/Conversation";
 import { messageSenderProfile } from "../services/messageSenderProfile";
 import { syncSentMessage } from "../services/syncSentMessage";
 import { isChatBlocked } from "../services/chatBlocking";
+import { replySourceFilter } from "../services/replySourceFilter";
 
 // Replace this with your actual database message service.
 
@@ -26,6 +27,7 @@ type UploadedFilePayload = {
   parent?: string | null;
   message?: string;
   mainMessage?: string;
+  replyToId?: string;
   url: string;
   thumbnail?: string | null;
   public_id: string;
@@ -150,6 +152,16 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
           return ackError(ack, "Invalid resource type");
         }
 
+        const { replyToId } = payload;
+        if (replyToId !== undefined) {
+          if (typeof replyToId !== "string" || !/^[a-f0-9]{24}$/i.test(replyToId)) {
+            return ackError(ack, "Invalid reply message");
+          }
+          if (!payload.parent && !(await Message.exists(replySourceFilter(replyToId, authenticatedUserId, payload.receiver_id)))) {
+            return ackError(ack, "The message you replied to is no longer available");
+          }
+        }
+
         // if (!allowedMimeTypes.has(payload.type)) {
         //   return ackError(ack, "Unsupported file type");
         // }
@@ -230,6 +242,12 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
           messageDoc = await Message.findOneAndUpdate(
             {
               _id: payload.parent,
+              sender_id: authenticatedUserId,
+              receiver_id: payload.receiver_id,
+              deletedForEveryone: { $ne: true },
+              deletedFor: { $ne: authenticatedUserId },
+              inTrash: { $ne: authenticatedUserId },
+              ...(replyToId && { replyToId }),
             },
             {
               $push: {
@@ -253,6 +271,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
             sender_id: payload.sender_id,
             receiver_id: payload.receiver_id,
             content: payload.mainMessage ? payload.mainMessage : null,
+            ...(replyToId && { replyToId }),
             attachments: [attachment],
             seen: receiverSocket ? "semiseen" : "unseen",
           });
@@ -318,6 +337,7 @@ export function registerFileUploadHandlers(io: Server, socket: Socket) {
           seen: messageDoc.seen,
           attachments: messageDoc.attachments,
           createdAt: messageDoc.createdAt,
+          ...(messageDoc.replyToId && { replyToId: messageDoc.replyToId.toString() }),
         };
 
         // Adapt these fields to the return shape of your DB service.

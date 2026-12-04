@@ -17,6 +17,12 @@ export interface MessageType {
   receiver_id: string;
   sender_id: string;
   content: string | null;
+  replyToId?: string;
+  replyPreview?: { senderId: string; content: string | null; hasAttachments: boolean };
+  forwarded?: boolean;
+  pinned?: boolean;
+  reactions?: { userId: string; emoji: string }[];
+  reactionRevision?: number;
   attachments?: AttachmentType[];
   seen: "seen" | "unseen" | "semiseen";
   starred: boolean;
@@ -92,6 +98,18 @@ const initialState: initialStateType = {
   sync: { version: 0 },
   preferences: null,
 };
+function mergeMessageUpdate(current: MessageType | undefined, update: MessageType): MessageType {
+  if (!current || current._id !== update._id) return update;
+  if (current.deletedFor || current.deletedForEveryone || current.inTrash) return current;
+  const currentReactionsAreNewer = (current.reactionRevision ?? 0) > (update.reactionRevision ?? 0);
+  return {
+    ...current,
+    ...update,
+    ...(current.seen === "seen" ? { seen: "seen" } : {}),
+    ...(currentReactionsAreNewer ? { reactions: current.reactions, reactionRevision: current.reactionRevision } : {}),
+  };
+}
+
 const ChatSlice = createSlice({
   name: "chat",
   initialState,
@@ -207,13 +225,11 @@ const ChatSlice = createSlice({
       const current = selected?.messages.find(({ _id }) => _id === data._id);
       const alreadyListed = contact?.lastMessage._id === data._id;
       const unreadIncrement = !action.payload.alreadyCounted && !current && !alreadyListed && data.seen !== "seen" ? 1 : 0;
-      const message = current?.seen === "seen" ? { ...data, seen: "seen" as const } : data;
+      const message = mergeMessageUpdate(current, data);
       if (contact) {
         if (alreadyListed || !Number.isFinite(Date.parse(String(contact.lastMessage.createdAt))) ||
           Date.parse(String(message.createdAt)) >= Date.parse(String(contact.lastMessage.createdAt))) {
-          contact.lastMessage = contact.lastMessage.seen === "seen" && alreadyListed
-            ? { ...message, seen: "seen" }
-            : message;
+          contact.lastMessage = mergeMessageUpdate(contact.lastMessage, message);
         }
         contact.unread += unreadIncrement;
       } else if (sender?._id === data.sender_id) {
@@ -245,7 +261,7 @@ const ChatSlice = createSlice({
       if (findInActiveContact !== -1) {
         const chat = state.activeContacts[findInActiveContact];
         if (new Date(data.createdAt).getTime() >= new Date(chat.lastMessage.createdAt).getTime()) {
-          chat.lastMessage = data;
+          chat.lastMessage = mergeMessageUpdate(chat.lastMessage, data);
         }
       } else if (recipient?._id === data.receiver_id) {
         state.activeContacts.unshift({ ...recipient, pic: recipient.pic ?? "", lastMessage: data, unread: 0 });
@@ -260,7 +276,7 @@ const ChatSlice = createSlice({
       if (state.selectedContact?._id == data.receiver_id) {
         const messages = state.selectedContact.messages;
         const existing = messages.findIndex(({ _id }) => _id === data._id);
-        if (existing >= 0) messages[existing] = data;
+        if (existing >= 0) messages[existing] = mergeMessageUpdate(messages[existing], data);
         else {
           messages.push(data);
           messages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
@@ -440,6 +456,7 @@ const ChatSlice = createSlice({
       const sacl = state.activeContacts.findIndex(
         (item) => item._id === state.selectedContact?._id,
       );
+      const hiddenIds = new Set(updatedData.filter((item) => item.deletedFor || item.deletedForEveryone || item.inTrash).map(({ _id }) => _id));
       let previousMessage: MessageType | null = null;
       state.selectedContact.messages = state.selectedContact.messages.reduce(
         (acc: MessageType[], item) => {
@@ -468,9 +485,9 @@ const ChatSlice = createSlice({
             if (inUpdate.deletedForEveryone || inUpdate.inTrash) {
               return acc;
             }
-            acc.push({ ...item, ...inUpdate });
+            acc.push({ ...item, ...inUpdate, ...(inUpdate.deletedFor ? { replyPreview: undefined } : {}) });
           } else {
-            acc.push(item);
+            acc.push(item.replyToId && hiddenIds.has(item.replyToId) ? { ...item, replyPreview: undefined } : item);
           }
           previousMessage = item;
           return acc;
@@ -482,20 +499,45 @@ const ChatSlice = createSlice({
       state,
       action: PayloadAction<{ ids: string[]; deletedBy: string }>,
     ) => {
-      const ids = action.payload.ids;
+      const ids = new Set(action.payload.ids);
       const deletedBy = action.payload.deletedBy;
       const sacl = state.activeContacts.findIndex(
         (item) => item._id === deletedBy,
       );
-      if (sacl == -1) return;
-      const lastMessage = state.activeContacts[sacl].lastMessage;
-      if (ids.includes(lastMessage._id)) {
+      const lastMessage = state.activeContacts[sacl]?.lastMessage;
+      if (lastMessage && ids.has(lastMessage._id)) {
         state.activeContacts[sacl].lastMessage = {
           ...lastMessage,
           content: "This message was deleted",
           attachments: [],
+          deletedFor: true,
         };
       }
+      if (state.selectedContact?._id === deletedBy) {
+        for (const message of state.selectedContact.messages) {
+          if (ids.has(message._id)) {
+            message.content = "This message was deleted";
+            message.attachments = [];
+            message.deletedFor = true;
+            message.replyPreview = undefined;
+          } else if (message.replyToId && ids.has(message.replyToId)) {
+            message.replyPreview = undefined;
+          }
+        }
+      }
+    },
+    updateMessageReactions: (state, action: PayloadAction<{ id: string; reactions: NonNullable<MessageType["reactions"]>; reactionRevision: number }>) => {
+      const { id, reactions, reactionRevision } = action.payload;
+      const message = state.selectedContact?.messages.find(({ _id }) => _id === id);
+      if (message && (message.reactionRevision ?? 0) <= reactionRevision) {
+        message.reactions = reactions;
+        message.reactionRevision = reactionRevision;
+      }
+    },
+    updateMessagePin: (state, action: PayloadAction<{ id: string; pinned: boolean }>) => {
+      const { id, pinned } = action.payload;
+      const message = state.selectedContact?.messages.find(({ _id }) => _id === id);
+      if (message) message.pinned = pinned;
     },
     nextMessages: (
       state,
@@ -549,6 +591,8 @@ export const {
   unstarMsg,
   deleteMsg,
   deleteMsgR,
+  updateMessageReactions,
+  updateMessagePin,
   nextMessages,
   setSelectedFileIndex,
   clearSelectedFileIndex,

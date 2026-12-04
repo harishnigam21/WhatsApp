@@ -5,7 +5,7 @@ import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
 import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { requestChatSync, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
-import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Search, Shield, Star, Trash, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, Download, Flag, Heart, Palette, Pen, Pin, Search, Shield, Star, Trash, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
@@ -160,7 +160,7 @@ function ContactInfoContent({ contact, close, initialView }: {
     summary: "Contact info", edit: "Edit contact", theme: "Chat theme", list: "Chat list",
     delete: "Delete chat", media: "Media, links and docs", links: "Media, links and docs",
     block: preference?.blocked ? "Unblock contact" : "Block contact", report: "Report contact",
-    docs: "Media, links and docs", starred: "Starred messages", search: "Search messages",
+    docs: "Media, links and docs", starred: "Starred messages", pinned: "Pinned messages", search: "Search messages",
   };
 
   return (
@@ -194,6 +194,7 @@ function ContactInfoContent({ contact, close, initialView }: {
           <SettingsGroup title="Shared content">
             <Row icon={<MdPermMedia size={19} />} onClick={() => changeView("media")}>Media, links and docs</Row>
             <Row icon={<Star size={19} />} onClick={() => changeView("starred")}>Starred messages</Row>
+            <Row icon={<Pin size={19} />} onClick={() => changeView("pinned")}>Pinned messages</Row>
           </SettingsGroup>
           <SettingsGroup title="Chat settings">
             <Row icon={<Bell size={19} />} checked={preference?.muted ?? false} disabled={settings.savingPreference} onClick={() => void savePreference({ muted: !preference?.muted })}>Mute notifications</Row>
@@ -215,7 +216,7 @@ function ContactInfoContent({ contact, close, initialView }: {
           </SettingsGroup>
         </div>
       )}
-      {(view === "media" || view === "links" || view === "docs" || view === "starred" || view === "search") && (
+      {(view === "media" || view === "links" || view === "docs" || view === "starred" || view === "pinned" || view === "search") && (
         <ContactMessageLibrary contactId={contact._id} view={view} setView={changeView} />
       )}
       {(view === "edit" || view === "list") && (

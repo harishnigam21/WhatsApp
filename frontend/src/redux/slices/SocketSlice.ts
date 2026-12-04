@@ -4,7 +4,7 @@ interface stateProps {
   isConnected: boolean;
   outbox: Record<string, OutgoingMessage>;
 }
-export type OutgoingMessage = { id: string; receiverId: string; content: string; status: "sending" | "failed" };
+export type OutgoingMessage = { id: string; receiverId: string; content: string; replyToId?: string; status: "sending" | "failed" };
 
 const initialState: stateProps = {
   isConnected: false,

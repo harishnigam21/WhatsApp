@@ -1,13 +1,14 @@
 import {
-  Bot,
-  ClockFading,
   Copy,
-  FaceSlightlySmiling,
+  Flag,
   Forward,
   Pin,
+  PinOff,
   Reply,
+  SmilePlus,
+  SquareCheck,
   Star,
-  ThumbsDown,
+  StarOff,
   Trash,
 } from "lucide-react";
 import {
@@ -19,7 +20,6 @@ import {
   useFloating,
 } from "@floating-ui/react";
 import { RefObject, useEffect } from "react";
-import { useUnFocus } from "@/hooks/useUnFocus";
 
 export default function MessageListMenu({
   setOptions,
@@ -29,15 +29,33 @@ export default function MessageListMenu({
   downRef,
   handleStar,
   handleDelete,
+  handleReply,
+  handleCopy,
+  handleForward,
+  handleSelect,
+  handleReact,
+  handlePin,
+  handleReport,
+  pinned,
+  starred,
   deleted,
 }: {
   options: boolean;
   setOptions: React.Dispatch<React.SetStateAction<boolean>>;
   sectionRef: RefObject<HTMLDivElement | null>;
   messageRef: RefObject<HTMLDivElement | null>;
-  downRef: RefObject<HTMLDivElement | null>;
+  downRef: RefObject<HTMLButtonElement | null>;
   handleStar: () => void;
   handleDelete: () => void | Promise<void>;
+  handleReply?: () => void;
+  handleCopy?: () => void | Promise<void>;
+  handleForward?: () => void;
+  handleSelect: () => void;
+  handleReact?: () => void;
+  handlePin?: () => void | Promise<void>;
+  handleReport?: () => void;
+  pinned?: boolean;
+  starred: boolean;
   deleted: boolean;
 }) {
   const section = sectionRef.current;
@@ -68,6 +86,7 @@ export default function MessageListMenu({
 
   useEffect(() => {
     if (!options) return;
+    refs.floating.current?.querySelector("button")?.focus();
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
 
@@ -79,44 +98,53 @@ export default function MessageListMenu({
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOptions(false);
+      downRef.current?.focus();
+    };
+    document.addEventListener("keydown", onEscape);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", onEscape);
     };
-  }, [options, messageRef, refs, setOptions]);
+  }, [options, downRef, messageRef, refs, setOptions]);
 
   return (
     <FloatingPortal>
       <ol
         ref={refs.setFloating}
         style={floatingStyles}
+        aria-label="Message actions"
+        onClick={(event) => event.stopPropagation()}
         className={`flex flex-col items-center border border-borderhl/40 rounded-xl absolute bg-[color-mix(in_srgb,var(--color-bgpri)_100%,var(--color-borderhl)_40%)] whitespace-nowrap min-w-fit w-40 p-1 z-50 `}
       >
         {(deleted
           ? [
-              { icon: ClockFading, name: "Recover", onClick: () => {} },
               { icon: Trash, name: "Delete", onClick: handleDelete },
             ]
           : [
-              { icon: Reply, name: "Reply", onClick: () => {} },
-              { icon: Copy, name: "Copy", onClick: () => {} },
-              { icon: FaceSlightlySmiling, name: "React", onClick: () => {} },
-              { icon: Forward, name: "Forward", onClick: () => {} },
-              { icon: Pin, name: "Pin", onClick: () => {} },
-              { icon: Bot, name: "Ask with AI", onClick: () => {} },
-              { icon: Star, name: "Star", onClick: handleStar },
-              { icon: ThumbsDown, name: "Report", onClick: () => {} },
+              { icon: Reply, name: "Reply", onClick: handleReply },
+              { icon: Copy, name: "Copy text", onClick: handleCopy },
+              { icon: SmilePlus, name: "React", onClick: handleReact },
+              { icon: Forward, name: "Forward", onClick: handleForward },
+              { icon: pinned ? PinOff : Pin, name: pinned ? "Unpin" : "Pin", onClick: handlePin },
+              { icon: starred ? StarOff : Star, name: starred ? "Unstar" : "Star", onClick: handleStar },
+              { icon: SquareCheck, name: "Select message", onClick: handleSelect },
+              { icon: Flag, name: "Report", onClick: handleReport },
               { icon: Trash, name: "Delete", onClick: handleDelete },
             ]
-        ).map((item, i) => (
-          <li
-            key={`messagelist/menu/${i}`}
-            className="py-1.5 px-3 rounded-md hover:bg-borderhl/40 active:bg-borderhl/40 flex items-center gap-2 font-medium w-full cursor-pointer"
-            onClick={item.onClick}
-          >
-            <span>
-              <item.icon size={16} />
-            </span>
-            <p className="text-[14px]">{item.name}</p>
+        ).map(({ icon: Icon, name, onClick }) => onClick && (
+          <li key={name} className="w-full">
+            <button type="button" className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium hover:bg-borderhl/40 focus-visible:outline-2 focus-visible:outline-pri" onClick={() => {
+              setOptions(false);
+              downRef.current?.focus();
+              void onClick();
+            }}>
+              <Icon size={16} aria-hidden />
+              {name}
+            </button>
           </li>
         ))}
       </ol>

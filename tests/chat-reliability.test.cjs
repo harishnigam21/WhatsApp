@@ -207,6 +207,7 @@ test("chat library and invitation lookups are scoped to the signed-in user", asy
   const owner = new mongoose.Types.ObjectId();
   const contact = new mongoose.Types.ObjectId();
   let filter;
+  let quoteFilter;
   let savedContactFilter;
   let profile = { _id: contact };
   const saved = { name: "Saved contact", fullPhone: "+12025550101" };
@@ -214,7 +215,14 @@ test("chat library and invitation lookups are scoped to the signed-in user", asy
   const originalLoad = Module._load;
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (parent?.filename.endsWith("controllers\\Chat.ts") || parent?.filename.endsWith("controllers/Chat.ts")) {
-      if (name === "../models/Message") return { aggregate: async ([stage]) => { filter = stage.$match; return []; } };
+      if (name === "../models/Message") return {
+        collection: { name: "messages" },
+        aggregate: async (pipeline) => {
+          filter = pipeline[0].$match;
+          quoteFilter = pipeline.find((stage) => stage.$lookup)?.$lookup.pipeline[0].$match;
+          return [];
+        },
+      };
       if (name === "../config/redis_connect") return { get: async () => profile && JSON.stringify(profile) };
       if (name === "../models/User") return { findById: () => queryResult(null), findOne: () => queryResult(null) };
       if (name === "../models/Contacts") return { findOne: (value) => {
@@ -237,6 +245,12 @@ test("chat library and invitation lookups are scoped to the signed-in user", asy
     { sender_id: owner, receiver_id: contact },
     { sender_id: contact, receiver_id: owner },
   ]);
+  assert.deepEqual(quoteFilter, {
+    deletedForEveryone: { $ne: true },
+    deletedFor: { $ne: owner },
+    inTrash: { $ne: owner },
+    $or: filter.$or,
+  });
   request.query = { view: "search", q: "a.*" };
   await getChat(request, response);
   assert.ok(filter.content.test("a.*"));
@@ -273,18 +287,24 @@ test("concurrent refresh consumers share the request and each receive a readable
   assert.deepEqual(await Promise.all(responses.map((response) => response.json())), [{ success: true }, { success: true }]);
 });
 
-test("a lost text acknowledgement can be retried with the same message ID", async (t) => {
+test("a text reply validates its source and a lost acknowledgement can be retried", async (t) => {
   const sender = new mongoose.Types.ObjectId().toString();
   const receiver = new mongoose.Types.ObjectId().toString();
+  const replyToId = new mongoose.Types.ObjectId().toString();
   let handler;
   let saved;
   let commits = 0;
+  const sources = [];
   const originalLoad = Module._load;
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (parent?.filename.endsWith("sendMessage.ts")) {
       if (name === "../../models/Message") return {
         init: async () => {},
         findOne: async () => saved,
+        exists: (filter) => ({ session: async () => {
+          sources.push(filter);
+          return filter._id === replyToId ? { _id: replyToId } : null;
+        } }),
         create: async ([item]) => [saved = { ...item, _id: new mongoose.Types.ObjectId(), createdAt: new Date() }],
       };
       if (name === "../../models/Conversation") return { updateOne: async () => { commits++; } };
@@ -295,14 +315,90 @@ test("a lost text acknowledgement can be retried with the same message ID", asyn
   t.mock.method(mongoose.connection, "transaction", (work) => work({}));
   const { sendMessage } = require("../backend/socket/handlers/sendMessage.ts");
   sendMessage({}, { data: { userId: sender }, on: (_, listener) => { handler = listener; } });
-  const payload = { receiver_id: receiver, content: "hello", clientMessageId: randomUUID() };
+  const payload = { receiver_id: receiver, content: "hello", clientMessageId: randomUUID(), replyToId };
   let acknowledgement;
+  await handler({ ...payload, replyToId: new mongoose.Types.ObjectId().toString() }, (data) => {
+    acknowledgement = data.sendMessage;
+  });
+  assert.equal(acknowledgement.success, false);
+  assert.equal(commits, 0);
   await handler(payload, undefined);
   await handler(payload, (data) => { acknowledgement = data.sendMessage; });
   assert.equal(commits, 1);
   assert.equal(acknowledgement.success, true);
   assert.equal(acknowledgement.messageData._id, saved._id);
+  assert.equal(acknowledgement.messageData.replyToId, replyToId);
+  assert.deepEqual(sources[1], {
+    _id: replyToId,
+    deletedForEveryone: { $ne: true },
+    deletedFor: { $ne: sender },
+    inTrash: { $ne: sender },
+    $or: [{ sender_id: sender, receiver_id: receiver }, { sender_id: receiver, receiver_id: sender }],
+  });
+  assert.equal(sources.length, 2);
   await handler({ ...payload, content: "different" }, (data) => { acknowledgement = data.sendMessage; });
   assert.equal(acknowledgement.success, false);
+  await handler({ ...payload, replyToId: undefined }, (data) => { acknowledgement = data.sendMessage; });
+  assert.equal(acknowledgement.success, false);
   assert.equal(commits, 1);
+});
+
+test("message reactions, private pins, and reports respect message ownership and visibility", async (t) => {
+  const owner = new mongoose.Types.ObjectId();
+  const peer = new mongoose.Types.ObjectId();
+  const id = new mongoose.Types.ObjectId().toString();
+  const events = [];
+  const writes = [];
+  const reports = [];
+  let selection;
+  const message = { _id: id, sender_id: peer, receiver_id: owner, reactionRevision: 3, reactions: [{ userId: owner, emoji: "👍" }] };
+  const query = { select: () => ({ lean: async () => message }) };
+  const originalLoad = Module._load;
+  t.mock.method(Module, "_load", function (name, parent, ...args) {
+    if (parent?.filename.endsWith("MessageActions.ts")) {
+      if (name === "../server") return {
+        io: { to: (devices) => ({ emit: (event, payload) => events.push({ devices, event, payload }) }) },
+        userSocketIds: new Map([[String(owner), new Set(["owner"])], [String(peer), new Set(["peer"])]]),
+      };
+      if (name === "../socket/services/chatBlocking") return { isChatBlocked: async () => false };
+      if (name === "../models/Message") return {
+        findOne: (filter) => { selection = filter; return query; },
+        findOneAndUpdate: (filter, update, options) => { writes.push({ filter, update, options }); return query; },
+      };
+      if (name === "../models/MessageReport") return { findByIdAndUpdate: async (...args) => { reports.push(args); } };
+    }
+    return originalLoad.call(this, name, parent, ...args);
+  });
+  const { setMessageReaction, setMessagePin, reportMessage } = require("../backend/controllers/MessageActions.ts");
+  const response = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  const request = { params: { id }, user: { _id: String(owner) } };
+  await setMessageReaction({ ...request, body: { emoji: "not allowed" } }, response);
+  assert.equal(response.code, 400);
+  assert.equal(writes.length, 0);
+  await setMessageReaction({ ...request, body: { emoji: "👍" } }, response);
+  assert.deepEqual(writes[0].filter, {
+    _id: id,
+    $or: [{ sender_id: owner }, { receiver_id: owner }],
+    deletedForEveryone: { $ne: true },
+    deletedFor: { $ne: owner },
+    inTrash: { $ne: owner },
+  });
+  const [filter, addition] = writes[0].update[0].$set.reactions.$concatArrays;
+  assert.deepEqual(filter.$filter.cond, { $ne: ["$$reaction.userId", owner] });
+  assert.deepEqual(addition, [{ userId: owner, emoji: "👍" }]);
+  assert.deepEqual(events[0], {
+    devices: ["peer", "owner"], event: "messageReactionsUpdated",
+    payload: { id, reactions: [{ userId: String(owner), emoji: "👍" }], reactionRevision: 3 },
+  });
+  await setMessagePin({ ...request, body: { pinned: true } }, response);
+  assert.deepEqual(writes[1].update, { $addToSet: { pinnedBy: owner } });
+  assert.deepEqual(events[1], { devices: ["owner"], event: "messagePinUpdated", payload: { id, pinned: true } });
+  await reportMessage({ ...request, body: { reason: " spam " } }, response);
+  assert.deepEqual(selection.sender_id, { $ne: owner });
+  assert.deepEqual(selection.receiver_id, owner);
+  assert.deepEqual(reports[0][1], {
+    $set: { reason: "spam" },
+    $setOnInsert: { messageId: id, reporter: owner, reported: peer },
+  });
+  assert.equal(events.length, 2);
 });

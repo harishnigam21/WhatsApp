@@ -86,8 +86,13 @@ export const unStartMsg = async (req: AuthRequest, res: Response) => {
   }
 };
 export const deleteMsg = async (req: AuthRequest, res: Response) => {
-  const selectedContact = req.params.id as string;
-  const msgIds = req.body.ids as string[];
+  const selectedContact = req.params.id;
+  const msgIds = req.body?.ids;
+  if (typeof selectedContact !== "string" || !mongoose.isObjectIdOrHexString(selectedContact) ||
+    !Array.isArray(msgIds) || !msgIds.length ||
+    msgIds.some((id) => typeof id !== "string" || !mongoose.isObjectIdOrHexString(id))) {
+    return res.status(400).json({ message: "Invalid message selection." });
+  }
   const userId = new mongoose.Types.ObjectId(req.user!._id);
   const scId = new mongoose.Types.ObjectId(selectedContact);
   const userKey = userId.toString();
@@ -123,8 +128,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
           updateMany: {
             filter: {
               _id: { $in: objectIds },
-              seen: "seen",
-              $or: [{ sender_id: userId }, { receiver_id: userId }],
+              $or: [{ seen: "seen", sender_id: userId }, { receiver_id: userId }],
             },
             update: {
               $addToSet: { deletedFor: userId, inTrash: userId },
@@ -296,9 +300,14 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
         attachments: any[];
         seen: "seen" | "unseen" | "semiseen";
       }[];
-      const filterUnseenIds = updatedMsg
-        .filter((item) => item.seen === "unseen")
-        .map((item) => new mongoose.Types.ObjectId(item._id));
+      const ownUnreadIds = updatedMsg.filter((item) => item.deletedFor && String(item.receiver_id) === userKey)
+        .map(({ _id }) => _id);
+      const peerUnreadIds = updatedMsg.filter((item) => item.deletedFor && item.seen !== "seen" && String(item.sender_id) === userKey)
+        .map(({ _id }) => _id);
+      const unreadUpdates = {
+        ...(ownUnreadIds.length && { [`unreadCounts.${userKey}`]: { $in: ownUnreadIds } }),
+        ...(peerUnreadIds.length && { [`unreadCounts.${scKey}`]: { $in: peerUnreadIds } }),
+      };
       const lastMsgA = messagesAgg.lastMsgA[0] as {
         _id: mongoose.Types.ObjectId;
         receiver_id: string;
@@ -318,12 +327,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
             ...(lastMsgA && { [`lastMessage.${userKey}`]: lastMsgA._id }),
             ...(lastMsgB && { [`lastMessage.${scKey}`]: lastMsgB._id }),
           },
-          ...(filterUnseenIds.length > 0 && {
-            $pull: {
-              [`unreadCounts.${scKey}`]: { $in: filterUnseenIds },
-              [`unreadCounts.${userKey}`]: { $in: filterUnseenIds },
-            },
-          }),
+          ...(Object.keys(unreadUpdates).length && { $pull: unreadUpdates }),
         },
       ).session(session);
 
@@ -336,7 +340,7 @@ export const deleteMsg = async (req: AuthRequest, res: Response) => {
           content: item.content,
           attachments: item.attachments,
         });
-        if (item.sender_id == userKey && item.seen !== "seen") {
+        if (item.deletedFor && String(item.sender_id) === userKey && item.seen !== "seen") {
           const checkOppo = forOppostition[item.receiver_id];
           if (checkOppo) {
             forOppostition[item.receiver_id] = [

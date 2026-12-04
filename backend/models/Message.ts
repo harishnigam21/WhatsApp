@@ -46,6 +46,16 @@ const messageSchema = new mongoose.Schema(
       },
     ],
     clientMessageId: String,
+    forwarded: { type: Boolean, default: false },
+    forwardBatchHash: { type: String, select: false },
+    replyToId: { type: mongoose.Schema.Types.ObjectId, ref: "messages" },
+    reactions: [{
+      _id: false,
+      userId: { type: mongoose.Schema.Types.ObjectId, required: true },
+      emoji: { type: String, required: true },
+    }],
+    reactionRevision: { type: Number, default: 0 },
+    pinnedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "users" }],
     seen: {
       type: String,
       default: "unseen",
