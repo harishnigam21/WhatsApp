@@ -35,10 +35,10 @@ export default function NumberVerify({
         </div>
       </header>
       <div className="flex grow w-full items-center-safe justify-center-safe p-2 sm:p-4">
-        <div className="w-full sm:w-3/4 lg:w-1/2 border border-borderhl bg-bgsec rounded-3xl flex flex-col items-center justify-center p-4 md:p-8">
+        <div className="w-full sm:w-3/4 lg:w-1/2 border border-borderhl/40 bg-bgsec/20 rounded-3xl flex flex-col items-center justify-center p-4 md:p-8">
           <div className="w-full relative lg:w-[60%] sm:w-3/4 flex flex-col items-center gap-8">
             <div className="flex flex-col justify-center items-center gap-1">
-              <h3 className="text-3xl sm:text-4xl">Enter phone number</h3>
+              <h3 className="text-2xl sm:text-4xl whitespace-nowrap">Enter phone number</h3>
               <small className="text-sm sm:text-lg font-thin tracking-wide text-center">
                 Select a country and enter your phone number
               </small>

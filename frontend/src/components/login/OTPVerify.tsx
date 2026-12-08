@@ -94,7 +94,7 @@ export default function OTPVerify({
       <h3 className="text-4xl tracking-wide text-center">
         Verifying your number
       </h3>
-      <div className="text-sm sm:text-lg text-center">
+      <div className="text-sm sm:text-lg text-center font-thin">
         Waiting for 6-digit code send by SMS to {countryCode + mobileNumber}.{" "}
         {loading ? (
           <div className="flex flex-nowrap justify-center items-center gap-1 mt-6">

@@ -1,4 +1,4 @@
-# 🚀 ChatFlow – Real-Time Chat Application
+# 🚀 WhatsApp – Real-Time Chat Application
 
 ![React](https://img.shields.io/badge/Frontend-React-blue)
 ![Node.js](https://img.shields.io/badge/Backend-Node.js-green)
@@ -10,7 +10,7 @@
 
 ## 📌 Overview
 
-**ChatFlow** is a full-stack real-time chat application built with a focus on performance, scalability, and modern UI/UX.
+**WhatsApp** is a full-stack real-time chat application built with a focus on performance, scalability, and modern UI/UX.
 
 It goes beyond basic messaging by implementing:
 - ⚡ Real-time communication

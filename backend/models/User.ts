@@ -42,7 +42,7 @@ const userSchema = new mongoose.Schema(
     },
     bio: {
       type: String,
-      default: "Hey, I am using ChatFlow.",
+      default: "Hey, I am using WhatsApp.",
     },
     lastSeen: {
       type: Date,
