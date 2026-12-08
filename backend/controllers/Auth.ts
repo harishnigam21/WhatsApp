@@ -4,6 +4,7 @@ import { getServerError } from "../utils/serverError";
 import jwt from "jsonwebtoken";
 import User from "../models/User";
 import redisConnect from "../config/redis_connect";
+import { userInfoCacheKey } from "../utils/userInfoCacheKey";
 import { app } from "../utils/firebase";
 import { getAuth } from "firebase-admin/auth";
 const in_production = process.env.IN_PRODUCTION === "true";
@@ -96,7 +97,7 @@ export const verifyOTPCon = async (req: Request, res: Response) => {
     res.cookie("actk", access_token, cookieOptions(24 * 60 * 60 * 1000));
     res.cookie("jwt", refresh_token, cookieOptions(7 * 24 * 60 * 60 * 1000));
     await redisConnect.set(
-      `WhatsAppUserInfo-${updateRefreshToken!._id.toString()}`,
+      userInfoCacheKey(updateRefreshToken!._id.toString()),
       JSON.stringify(updateRefreshToken),
       "EX",
       7 * 24 * 60 * 60,
@@ -174,7 +175,7 @@ export const Login = async (req: Request, res: Response) => {
     res.cookie("actk", access_token, cookieOptions(24 * 60 * 60 * 1000));
     res.cookie("jwt", refresh_token, cookieOptions(7 * 24 * 60 * 60 * 1000));
     await redisConnect.set(
-      `WhatsAppUserInfo-${updateRefreshToken!._id.toString()}`,
+      userInfoCacheKey(updateRefreshToken!._id.toString()),
       JSON.stringify(updateRefreshToken),
       "EX",
       7 * 24 * 60 * 60,

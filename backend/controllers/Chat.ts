@@ -6,6 +6,7 @@ import { getServerError } from "../utils/serverError";
 import { userSocketIds } from "../socket/services/userSocketIds";
 import mongoose from "mongoose";
 import redisConnect from "../config/redis_connect";
+import { userInfoCacheKey } from "../utils/userInfoCacheKey";
 import Contacts from "../models/Contacts";
 import Conversation from "../models/Conversation";
 import ChatTimer from "../models/ChatTimer";
@@ -27,7 +28,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
     }
     const { limit, cursor } = page;
     let user = null;
-    const getUser = await redisConnect.get(`WhatsAppUserInfo-${id}`);
+    const getUser = await redisConnect.get(userInfoCacheKey(String(id)));
     if (getUser) {
       user = JSON.parse(getUser);
     } else {
@@ -37,7 +38,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       if (userDetail) {
         user = userDetail;
         await redisConnect.set(
-          `WhatsAppUserInfo-${userDetail._id.toString()}`,
+          userInfoCacheKey(userDetail._id.toString()),
           JSON.stringify(userDetail),
           "EX",
           24 * 60 * 60,

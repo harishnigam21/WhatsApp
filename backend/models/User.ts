@@ -1,4 +1,5 @@
 import mongoose, { InferSchemaType } from "mongoose";
+import { envList } from "../envConfig";
 const userSchema = new mongoose.Schema(
   {
     fid: {
@@ -42,7 +43,7 @@ const userSchema = new mongoose.Schema(
     },
     bio: {
       type: String,
-      default: "Hey, I am using WhatsApp.",
+      default: `Hey, I am using ${envList.ROOT || "WhatsApp"}.`,
     },
     lastSeen: {
       type: Date,

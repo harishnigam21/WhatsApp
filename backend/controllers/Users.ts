@@ -10,6 +10,7 @@ import { eAxios } from "../utils/axios.js";
 import { app } from "../utils/firebase.js";
 import { getAuth } from "firebase-admin/auth";
 import redisConnect from "../config/redis_connect.js";
+import { userInfoCacheKey } from "../utils/userInfoCacheKey.js";
 import Contacts from "../models/Contacts.js";
 import { findChatListRows } from "./activeContactQuery.js";
 import Conversation from "../models/Conversation.js";
@@ -121,7 +122,7 @@ export const getUser = async (req: AuthRequest, res: Response) => {
 };
 export const getUserMeta = async (req: AuthRequest, res: Response) => {
   const { id } = req.params;
-  const fromRedis = await redisConnect.get(`WhatsAppUserInfo-${id}`);
+  const fromRedis = await redisConnect.get(userInfoCacheKey(String(id)));
   let getUser: { phoneCode: string; phone: string } | null = null;
   if (fromRedis) {
     getUser = JSON.parse(fromRedis);
@@ -131,7 +132,7 @@ export const getUserMeta = async (req: AuthRequest, res: Response) => {
       return res.redirect("/");
     }
     await redisConnect.set(
-      `WhatsAppUserInfo-${UserData._id}`,
+      userInfoCacheKey(String(UserData._id)),
       JSON.stringify(UserData),
       "EX",
       7 * 24 * 60 * 60,

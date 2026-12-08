@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import redisConnect from "../../config/redis_connect";
+import { userInfoCacheKey } from "../../utils/userInfoCacheKey";
 import User from "../../models/User";
 
 export function verifyUser(io: Server) {
@@ -39,7 +40,7 @@ export function verifyUser(io: Server) {
       }
       console.log("Verified by Socket");
       socket.data.userId = decoded.id;
-      const getUser = await redisConnect.get(`WhatsAppUserInfo-${decoded.id}`);
+      const getUser = await redisConnect.get(userInfoCacheKey(String(decoded.id)));
       if (!getUser) {
         const UserExist = await User.findById(decoded.id).lean();
         if (!UserExist) {
@@ -58,7 +59,7 @@ export function verifyUser(io: Server) {
           lastSeen: UserExist.lastSeen,
         };
         await redisConnect.set(
-          `WhatsAppUserInfo-${eUser._id}`,
+          userInfoCacheKey(String(eUser._id)),
           JSON.stringify(eUser),
           "EX",
           7 * 24 * 60 * 60,

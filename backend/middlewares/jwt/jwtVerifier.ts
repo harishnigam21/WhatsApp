@@ -3,6 +3,7 @@ import User from "../../models/User";
 import jwt from "jsonwebtoken";
 import { AuthRequest } from "../../types/AuthRequest";
 import redisConnect from "../../config/redis_connect";
+import { userInfoCacheKey } from "../../utils/userInfoCacheKey";
 //This middleware checks request by accessing their token attached at req header, using jwt.verify it will verify and return result as per token validation. If token validates user can move forward otherwise unauthorized.
 const verifyAccessToken = async (
   req: AuthRequest,
@@ -16,7 +17,7 @@ const verifyAccessToken = async (
       token,
       process.env.ACCESS_TOKEN_KEY as string,
     ) as { id: string };
-    const getUser = await redisConnect.get(`WhatsAppUserInfo-${decoded.id}`);
+    const getUser = await redisConnect.get(userInfoCacheKey(String(decoded.id)));
     if (!getUser) {
       const UserExist = await User.findById(decoded.id).lean();
       if (!UserExist) {
@@ -39,7 +40,7 @@ const verifyAccessToken = async (
       };
       if (populateCache) {
         await redisConnect.set(
-          `WhatsAppUserInfo-${eUser._id}`,
+          userInfoCacheKey(String(eUser._id)),
           JSON.stringify(eUser),
           "EX",
           7 * 24 * 60 * 60,

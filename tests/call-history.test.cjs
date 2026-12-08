@@ -112,9 +112,10 @@ test("call history HTTP authenticates, scopes, filters, paginates and soft-delet
     else process.env.ACCESS_TOKEN_KEY = previousKey;
   });
   const realLoad = Module._load;
+  const { userInfoCacheKey } = require("../backend/utils/userInfoCacheKey.ts");
   t.mock.method(Module, "_load", function (name, parent, ...args) {
     if (parent?.filename.endsWith("jwtVerifier.ts") && name === "../../config/redis_connect") {
-      return { get: async (key) => JSON.stringify({ _id: key.slice("WhatsAppUserInfo-".length) }) };
+      return { get: async (key) => JSON.stringify({ _id: key.slice(userInfoCacheKey("").length) }) };
     }
     if (parent?.filename.endsWith("routes" + sep + "Call.ts") && name === "../envConfig") {
       return { turnConfig: { status: "disabled" } };
