@@ -2,6 +2,7 @@
 
 import { googleContactsScope, readGoogleContacts } from "@/utils/googleContacts";
 import Script from "next/script";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 type GoogleIdentity = {
@@ -104,6 +105,9 @@ export default function GoogleContactImport({ countryCode, disabled, onImport }:
         {configuredClientId
           ? "Google Contacts import requires a Google Web application OAuth client ID."
           : "Google Contacts import is unavailable on this deployment."}
+      </p>}
+      {clientId && <p className="px-2 pt-1 text-xs text-txsec">
+        Import saves names and phone numbers to your account. <Link href="/privacy" className="text-pri underline">Privacy Policy</Link>
       </p>}
       {error && <p role="alert" className="px-2 pt-1 text-sm text-danger">{error}</p>}
     </div>

@@ -204,6 +204,8 @@ Enable the Google People API and create a Google OAuth client with application t
 
 For local development, add `http://localhost:3000` as an authorized origin if that is where Next.js runs. Copy the client ID ending in `.apps.googleusercontent.com` into `frontend/.env.local`, then restart Next.js. The Google API key and OAuth client secret are separate credentials. [Google OAuth client setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid)
 
+Use the deployed frontend’s `/login`, `/privacy`, and `/terms` URLs for the OAuth app homepage, Privacy Policy, and Terms of Service. Set `NEXT_PUBLIC_SUPPORT_EMAIL` in the frontend deployment to a monitored address for privacy, deletion, and terms questions. [Google verification requirements](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+
 ## Socket.IO security and call reliability
 
 Set these on the backend. The frontend still connects through its existing

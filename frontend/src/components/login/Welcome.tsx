@@ -2,6 +2,7 @@ import { ChevronDown, EllipsisVertical, Globe } from "lucide-react";
 import AnimatedLogo from "./AnimatedLogo";
 import { useRef, useState } from "react";
 import { useUnFocus } from "@/hooks/useUnFocus";
+import Link from "next/link";
 
 export default function Welcome({
   setAgree,
@@ -18,17 +19,16 @@ export default function Welcome({
         <AnimatedLogo />
       </div>
       <div className="w-full flex flex-col items-center-safe justify-center-safe -mt-30 md:mt-0">
-        <style>{`span {cursor:pointer;white-space: nowrap;}`}</style>
-        <h3 className="text-3xl sm:text-4xl mb-8 text-center">
-          Welcome to WhatsApp
-        </h3>
+        <h1 className="text-3xl sm:text-4xl mb-3 text-center">
+          Welcome to {process.env.NEXT_PUBLIC_PROJECT_NAME || "WhatsApp"}
+        </h1>
+        <p className="mb-6 text-center text-txsec">Send messages and files, make calls, and import contacts to find people you know.</p>
         <p className="text-sm sm:text-lg text-center">
           Read our{" "}
-          <span className="text-pri font-medium">Privacy Policies</span>. Tap
+          <Link href="/privacy" className="font-medium text-pri underline">Privacy Policy</Link>. Tap
           "Agree and continue" to accept our{" "}
-          <span className="text-pri font-medium">Terms of service</span>.
-          WhatsApp will verify your account and may send account-related SMS
-          messages. <span className="text-pri font-medium">Learn more</span>
+          <Link href="/terms" className="font-medium text-pri underline">Terms of Service</Link>.
+          We’ll send an SMS to verify your phone number.
         </p>
         <button className="flex gap-2 items-center rounded-full py-3 px-4 cursor-pointer mt-8 bg-borderhl">
           <Globe size={25} />
