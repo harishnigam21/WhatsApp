@@ -1,15 +1,14 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import CountryPicker from "../CountryPicker";
 import { Import, LoaderCircle, Plus, RefreshCcw, X } from "lucide-react";
 import useApi from "@/hooks/useApi";
-import { useAppDispatch, useAppSelector } from "@/redux/Store";
+import { useAppDispatch } from "@/redux/Store";
 import {
   addContact,
   bulkAddContact,
   clearSelectedContact,
   Contact,
-  setRightPartActive,
 } from "@/redux/slices/ChatSlice";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
@@ -28,7 +27,6 @@ export default function Form() {
   const [mobileNumber, setMobileNumber] = useState<string | null>(null);
   const [toggle, setToggle] = useState<boolean>(false);
   const [name, setName] = useState<string>("");
-  const mainLayout = useAppSelector((store) => store.layout.mainLayout);
   const importRef = useRef<HTMLDivElement>(null);
   const manualRef = useRef<HTMLDivElement>(null);
   const [vcfFile, setVcfFile] = useState<File | null>(null);
@@ -36,12 +34,6 @@ export default function Form() {
   const [showQR, setShowQR] = useState(false);
   const dispatch = useAppDispatch();
   const router = useRouter();
-  useEffect(() => {
-    dispatch(setRightPartActive(true));
-    return () => {
-      dispatch(setRightPartActive(false));
-    };
-  }, []);
   const handleSubmit = () => {
     if (!name.trim()) {
       toast.error("Missing Name");
@@ -168,7 +160,7 @@ export default function Form() {
   return (
     <section
       id="ContactForm"
-      className={`relative ${mainLayout.rightpart ? "grow flex items-center justify-center p-4 bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)]" : "hidden"}`}
+      className="relative flex grow items-center justify-center bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)] p-4"
     >
       {showQR ? (
         <>

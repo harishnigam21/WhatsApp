@@ -21,7 +21,8 @@ export default function MainLayout({
 }) {
   const dispatch = useAppDispatch();
   useMessageExpiry();
-  const showCalls = usePathname() === "/calls";
+  const pathname = usePathname();
+  const showCalls = pathname === "/calls";
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);
   const hasCall = useAppSelector((store) =>
@@ -33,7 +34,7 @@ export default function MainLayout({
   const rightPartActive = useAppSelector((store) => store.chat.rightPartActive);
   const [sidebarpop, setSidebarPop] = useState<boolean>(false);
   const documentDraft = useRef<DocumentDraft | null>(null);
-  const conversationActive = inviteTemplate || rightPartActive || selectedContactLoading;
+  const conversationActive = pathname === "/contact" || inviteTemplate || rightPartActive || selectedContactLoading;
   const mainLayout = getMainPanels(swidth, showCalls, conversationActive);
   useEffect(enableMessageAudio, []);
   useEffect(() => {
