@@ -236,6 +236,23 @@ const ChatSlice = createSlice({
         state.Contacts[findContact] = contact;
       }
     },
+    removeSavedContact: (state, action: PayloadAction<string>) => {
+      const phone = action.payload;
+      state.Contacts = state.Contacts.filter((contact) => contact.fullPhone !== phone);
+      const active = state.activeContacts.find((contact) => contact.fullPhone === phone);
+      if (active) {
+        active.saved = false;
+        active.name = phone;
+        active.pic = "";
+      }
+      const selected = state.selectedContact;
+      if (selected && `${selected.phoneCode}${selected.phone}` === phone) {
+        selected.saved = false;
+        selected.name = phone;
+        selected.pic = null;
+        selected.banner = null;
+      }
+    },
     bulkAddContact: (state, action: PayloadAction<Contact[]>) => {
       const newContact = action.payload;
       const newContactIds = newContact.map((item) => item._id);
@@ -608,6 +625,7 @@ export const {
   clearSelectedContact,
   setContact,
   addContact,
+  removeSavedContact,
   deleteContact,
   setActiveContact,
   mergeInitialContacts,

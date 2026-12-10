@@ -83,7 +83,7 @@ export default function Contact({
         </div>
       </div>
       <div className="flex flex-col gap-2 pl-2 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl">
-        {showLookup && <PhoneLookup key={phone} phone={phone} onOpen={() => {
+        {showLookup && <PhoneLookup key={phone} phone={phone} allowDelete onOpen={() => {
           setSearch("");
           setShowContact(false);
         }} />}
@@ -170,9 +170,9 @@ export default function Contact({
           </div>
         </div>
         {/* other contacts */}
-        {filteredContacts.filter((item) => !showLookup || item.fullPhone !== phone).map((item, i) => (
+        {filteredContacts.filter((item) => !showLookup || item.fullPhone !== phone).map((item) => (
           <ContactList
-            key={`contact/other/${i}`}
+            key={item.fullPhone}
             item={item}
             setShowContact={setShowContact}
           />

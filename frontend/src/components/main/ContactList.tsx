@@ -2,6 +2,9 @@ import { Contact, setSelectedContactLoading } from "@/redux/slices/ChatSlice";
 import { useAppDispatch } from "@/redux/Store";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { UserMinus } from "lucide-react";
+import { useState } from "react";
+import DeleteContactDialog from "../contact/DeleteContactDialog";
 
 export default function ContactList({
   item,
@@ -12,6 +15,7 @@ export default function ContactList({
 }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const openContact = () => {
     dispatch(setSelectedContactLoading(true));
     router.push(`/c=${item._id}`);
@@ -53,6 +57,16 @@ export default function ContactList({
           Send Invite
         </button>
       )}
+      <button
+        type="button"
+        aria-label={`Delete contact ${item.name}`}
+        title="Delete contact"
+        onClick={(event) => { event.stopPropagation(); setConfirmDelete(true); }}
+        className="rounded-full p-2 text-txsec hover:bg-borderhl/30 hover:text-danger"
+      >
+        <UserMinus size={17} aria-hidden />
+      </button>
+      {confirmDelete && <DeleteContactDialog phone={item.fullPhone} name={item.name} onClose={() => setConfirmDelete(false)} />}
     </div>
   );
 }

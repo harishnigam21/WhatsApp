@@ -3,7 +3,8 @@
 import useApi from "@/hooks/useApi";
 import { setSelectedContactLoading } from "@/redux/slices/ChatSlice";
 import { useAppDispatch } from "@/redux/Store";
-import { UserRound } from "lucide-react";
+import { UserMinus, UserRound } from "lucide-react";
+import DeleteContactDialog from "./DeleteContactDialog";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -16,15 +17,18 @@ type LookupResult = {
 export default function PhoneLookup({
   phone,
   onOpen,
+  allowDelete = false,
 }: {
   phone: string;
   onOpen?: () => void;
+  allowDelete?: boolean;
 }) {
   const { sendRequest } = useApi<LookupResult>();
   const [result, setResult] = useState<LookupResult | null>(null);
   const [error, setError] = useState("");
   const [failedPic, setFailedPic] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const dispatch = useAppDispatch();
   const router = useRouter();
   const pathname = usePathname();
@@ -88,6 +92,12 @@ export default function PhoneLookup({
           {result ? (result.user ? "Message" : "Send invite") : "Retry"}
         </button>
       ) : <span role="status" className="text-txsec">Searching…</span>}
+      {allowDelete && result?.contact && <button type="button" aria-label="Delete contact" title="Delete contact"
+        onClick={() => setConfirmDelete(true)} className="rounded-full p-2 text-txsec hover:bg-borderhl/30 hover:text-danger">
+        <UserMinus size={17} aria-hidden />
+      </button>}
+      {confirmDelete && <DeleteContactDialog phone={phone} name={name || phone} onClose={() => setConfirmDelete(false)}
+        onDeleted={() => setResult((current) => current && { ...current, contact: null })} />}
       {error && <p role="alert" className="basis-full whitespace-normal text-txsec">{error}</p>}
     </div>
   );

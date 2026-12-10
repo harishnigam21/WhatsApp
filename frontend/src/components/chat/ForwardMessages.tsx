@@ -4,9 +4,10 @@ import { Forward, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import useApi from "@/hooks/useApi";
+import { useActiveContactsRequest } from "@/hooks/useActiveContactsRequest";
 import { store, useAppDispatch, useAppSelector } from "@/redux/Store";
 import { requestChatSync } from "@/redux/slices/ChatSlice";
-import type { ActiveContact, Contact, MessageType } from "@/redux/slices/ChatSlice";
+import type { Contact, MessageType } from "@/redux/slices/ChatSlice";
 import { playMessageSound } from "@/services/MessageAudio";
 
 const maxMessages = 20;
@@ -35,7 +36,7 @@ export default function ForwardMessages({ messageIds, onClose, onForwarded }: {
   const preferences = useAppSelector((state) => state.chat.preferences);
   const owner = useAppSelector((state) => state.user.userInfo);
   const { sendRequest: loadContacts } = useApi<Contact[]>();
-  const { sendRequest: loadChats } = useApi<ActiveContact[]>();
+  const loadChats = useActiveContactsRequest();
   const { sendRequest: forward } = useApi<{ results: ForwardResult[] }>();
   const [fetched, setFetched] = useState<Recipient[]>([]);
   const [query, setQuery] = useState("");
@@ -65,12 +66,12 @@ export default function ForwardMessages({ messageIds, onClose, onForwarded }: {
 
   useEffect(() => {
     let current = true;
-    void Promise.all([loadContacts("api/users/contacts"), loadChats("api/users/active-contacts")]).then(([saved, recent]) => {
+    void Promise.all([loadContacts("api/users/contacts"), loadChats()]).then(([saved, recent]) => {
       if (!current) return;
       const savedContacts = Array.isArray(saved.data) && saved.success ? saved.data.filter(({ member }) => member) : [];
       const recentChats = Array.isArray(recent.data) && recent.success ? recent.data : [];
       if (saved.success || recent.success) {
-        setFetched((previous) => [...new Map([...previous, ...recentChats, ...savedContacts].map((item) => [item._id, item])).values()]);
+        setFetched([...recentChats, ...savedContacts]);
       }
       setRecipientStatus(saved.success && recent.success ? "ready" : "error");
     });

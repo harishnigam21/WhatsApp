@@ -8,6 +8,7 @@ import { usePathname } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { mergeInitialContacts, setActiveContact, setContact, type ActiveContact as ChatContact, type Contact as SavedContact } from "@/redux/slices/ChatSlice";
 import useApi, { type ApiResponse } from "@/hooks/useApi";
+import { useActiveContactsRequest } from "@/hooks/useActiveContactsRequest";
 
 type LoadedList = { owner: string; version: number };
 
@@ -28,6 +29,7 @@ export default function LeftPart({
   const userId = useAppSelector((state) => state.user.userInfo?._id);
   const authenticated = useAppSelector((state) => state.user.loginStatus === "authenticated");
   const { sendRequest } = useApi<ChatContact[] | SavedContact[]>();
+  const loadActiveContacts = useActiveContactsRequest();
   const syncVersion = useAppSelector((state) => state.chat.sync.version);
   const loadedChats = useRef<LoadedList | null>(null);
   const loadedContacts = useRef<LoadedList | null>(null);
@@ -41,11 +43,10 @@ export default function LeftPart({
     if (loaded.current?.owner === userId && loaded.current.version === syncVersion) return;
 
     let active = true;
-    const path = showContact ? "api/users/contacts" : "api/users/active-contacts";
-    const key = `${userId}:${syncVersion}:${path}`;
+    const key = `${userId}:${syncVersion}:${showContact}`;
     let request = pending.current.get(key);
     if (!request) {
-      request = sendRequest(path).finally(() => pending.current.delete(key));
+      request = (showContact ? sendRequest("api/users/contacts") : loadActiveContacts()).finally(() => pending.current.delete(key));
       pending.current.set(key, request);
     }
     void request.then((response) => {
@@ -63,7 +64,7 @@ export default function LeftPart({
       loaded.current = { owner: userId, version: syncVersion };
     });
     return () => { active = false; };
-  }, [attempt, authenticated, dispatch, mainLayout.leftpart, sendRequest, showContact, syncVersion, userId]);
+  }, [attempt, authenticated, dispatch, loadActiveContacts, mainLayout.leftpart, sendRequest, showContact, syncVersion, userId]);
 
   useEffect(() => {
     if (pathname == "/contact") {

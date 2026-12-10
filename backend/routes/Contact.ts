@@ -2,6 +2,7 @@ import express, { NextFunction, Request, Response } from "express";
 import {
   abortContactSyncSession,
   createContact,
+  deleteContact,
   generateContactSyncSession,
   importContact,
   lookupContact,
@@ -58,6 +59,7 @@ const handleVcfUpload = (req: Request, res: Response, next: NextFunction) => {
   });
 };
 const router = express.Router();
+router.delete("/", jwtVerifier, deleteContact);
 router.route("/new").post(jwtVerifier, createContact);
 router.post("/from-chat/:id", jwtVerifier, createContact);
 router.post("/lookup", jwtVerifier, lookupContact);

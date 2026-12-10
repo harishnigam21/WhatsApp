@@ -12,6 +12,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { MdPermMedia } from "react-icons/md";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import ContactMessageLibrary, { type LibraryView } from "./ContactMessageLibrary";
+import DeleteContactDialog from "../contact/DeleteContactDialog";
 
 type View = ContactInfoView | "edit" | "block" | "report" | LibraryView;
 export type ContactInfoView = "summary" | "search" | "theme" | "list" | "timer" | "save" | "clear" | "delete";
@@ -86,6 +87,7 @@ function ContactInfoContent({ contact, close, initialView }: {
 }) {
   const [view, setView] = useState<View>(initialView ?? "summary");
   const [viewPic, setViewPic] = useState(false);
+  const [confirmDeleteContact, setConfirmDeleteContact] = useState(false);
   const preference = useAppSelector((state) => state.chat.preferences?.[contact._id]);
   const [input, setInput] = useState(initialView === "list" ? (preference?.list ?? "") : "");
   const [feedback, setFeedback] = useState("");
@@ -207,6 +209,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             <Row icon={<BookCopy size={19} />} detail={preference?.list || undefined} onClick={() => { setInput(preference?.list ?? ""); changeView("list"); }}>Chat list</Row>
           </SettingsGroup>
           <SettingsGroup title="Chat management">
+            {!isSelf && isSaved && <Row icon={<Trash size={19} />} danger onClick={() => setConfirmDeleteContact(true)}>Delete contact</Row>}
             <Row icon={preference?.archived ? <ArchiveRestore size={19} /> : <Archive size={19} />} disabled={settings.savingPreference} onClick={() => void savePreference({ archived: !preference?.archived })}>{preference?.archived ? "Unarchive chat" : "Archive chat"}</Row>
             <Row icon={<Download size={19} />} disabled={settings.exporting} onClick={() => void exportChat()}>{settings.exporting ? "Exporting chat…" : "Export chat"}</Row>
             {!isSelf && (
@@ -220,6 +223,7 @@ function ContactInfoContent({ contact, close, initialView }: {
           </SettingsGroup>
         </div>
       )}
+      {confirmDeleteContact && <DeleteContactDialog phone={`${contact.phoneCode}${contact.phone}`} name={contact.name} onClose={() => setConfirmDeleteContact(false)} />}
       {(view === "media" || view === "links" || view === "docs" || view === "starred" || view === "pinned" || view === "search") && (
         <ContactMessageLibrary contactId={contact._id} view={view} setView={changeView} />
       )}

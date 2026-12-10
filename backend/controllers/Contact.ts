@@ -58,6 +58,22 @@ function notifySavedContactsChanged(userId: string) {
   if (devices?.size) io.to([...devices]).emit("chatChanged", {});
 }
 
+export const deleteContact = async (req: AuthRequest, res: Response) => {
+  const phone: unknown = req.body?.phone;
+  if (typeof phone !== "string" || !/^\+[1-9]\d{6,14}$/.test(phone)) {
+    return res.status(400).json({ message: "Invalid phone number." });
+  }
+
+  try {
+    const userId = String(req.user!._id);
+    const { deletedCount } = await Contacts.deleteOne({ userId, fullPhone: phone });
+    if (deletedCount) notifySavedContactsChanged(userId);
+    return res.json({ success: true });
+  } catch (error) {
+    return getServerError(res, error, "deleteContact");
+  }
+};
+
 export const createContact = async (req: AuthRequest, res: Response) => {
   try {
     const { name, phone, phoneCode } = req.body as {

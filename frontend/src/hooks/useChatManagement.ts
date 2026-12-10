@@ -18,7 +18,9 @@ export function useChatManagement(contactId: string) {
       dispatch(clearSelectedContact());
       router.replace("/");
     }
-    dispatch(requestChatSync(contactId));
+    if (!store.getState().socket.isConnected) {
+      dispatch(requestChatSync(contactId));
+    }
     return true;
   }
 
@@ -26,7 +28,9 @@ export function useChatManagement(contactId: string) {
     const result = await contacts.sendRequest(`api/contacts/from-chat/${contactId}`, "POST", { name: name.trim() });
     if (!result.success || !result.data?.data) return false;
     dispatch(addContact(result.data.data));
-    dispatch(requestChatSync(contactId));
+    if (!store.getState().socket.isConnected) {
+      dispatch(requestChatSync(contactId));
+    }
     return true;
   }
 

@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { FullLoading } from "@/app/(main)/[cid]/loading";
 import useApi from "@/hooks/useApi";
+import { useActiveContactsRequest } from "@/hooks/useActiveContactsRequest";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { initiateAudioCall, isActiveCall } from "@/redux/callActions";
-import { setContact, setSelectedContactLoading, type ActiveContact, type Contact } from "@/redux/slices/ChatSlice";
+import { setContact, setSelectedContactLoading, type Contact } from "@/redux/slices/ChatSlice";
 import { formatBytes } from "@/utils/formatBytes";
 import { DocumentDraftContext, documentPickerAccept } from "./DocumentDraft";
 
@@ -26,7 +27,7 @@ function RecipientPicker({ mode, onClose }: { mode: Shortcut; onClose: () => voi
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const { sendRequest } = useApi<Contact[]>();
-  const { sendRequest: loadChats } = useApi<ActiveContact[]>();
+  const loadChats = useActiveContactsRequest();
   const { Contacts, activeContacts, preferences } = useAppSelector((state) => state.chat);
   const owner = useAppSelector((state) => state.user.userInfo?._id);
   const canCall = useAppSelector(({ call, socket }) =>
@@ -49,7 +50,7 @@ function RecipientPicker({ mode, onClose }: { mode: Shortcut; onClose: () => voi
 
   useEffect(() => {
     let active = true;
-    void Promise.all([sendRequest("api/users/contacts"), loadChats("api/users/active-contacts")]).then(([saved, recent]) => {
+    void Promise.all([sendRequest("api/users/contacts"), loadChats()]).then(([saved, recent]) => {
       if (!active) return;
       const contacts = Array.isArray(saved.data) && saved.success ? saved.data : [];
       const chats = Array.isArray(recent.data) && recent.success ? recent.data : [];
