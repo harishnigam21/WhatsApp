@@ -14,6 +14,7 @@ interface stateProps {
   };
   mainLoader: boolean;
   inviteTemplate: boolean;
+  sessionEnding: "logout" | "lock" | null;
 }
 const initialState: stateProps = {
   screenSize: {
@@ -29,6 +30,7 @@ const initialState: stateProps = {
   },
   mainLoader: true,
   inviteTemplate: false,
+  sessionEnding: null,
 };
 const LayoutSlice = createSlice({
   name: "mainLayout",
@@ -59,6 +61,9 @@ const LayoutSlice = createSlice({
     setInviteTemplate: (state, action: PayloadAction<boolean>) => {
       state.inviteTemplate = action.payload;
     },
+    setSessionEnding: (state, action: PayloadAction<stateProps["sessionEnding"]>) => {
+      state.sessionEnding = action.payload;
+    },
   },
 });
 export default LayoutSlice.reducer;
@@ -69,4 +74,5 @@ export const {
   updateMainLayout,
   setMainLoader,
   setInviteTemplate,
+  setSessionEnding,
 } = LayoutSlice.actions;

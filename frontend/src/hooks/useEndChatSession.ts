@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useAppDispatch, useAppSelector, type AppDispatch } from "@/redux/Store";
 import { setLoginStatus } from "@/redux/slices/UserSlice";
+import { setSessionEnding } from "@/redux/slices/LayoutSlice";
 import { requestAuthenticatedApi } from "@/utils/authenticatedApi";
 
 const storageKey = "chat-session-ended";
@@ -17,11 +18,11 @@ export function useEndChatSession() {
   const dispatch = useAppDispatch();
   const owner = useAppSelector((state) => state.user.userInfo?._id);
   const pending = useRef<Promise<boolean> | null>(null);
-  const [ending, setEnding] = useState(false);
+  const ending = Boolean(useAppSelector((state) => state.layout.sessionEnding));
 
   const endSession = (reason: SessionEndReason = "logout") => {
     if (pending.current) return pending.current;
-    setEnding(true);
+    dispatch(setSessionEnding(reason));
     const request = (async () => {
       try {
         const response = await requestAuthenticatedApi("api/auth/logout", {
@@ -48,9 +49,12 @@ export function useEndChatSession() {
       }
       returnToSignIn(dispatch, reason);
       return true;
-    })().finally(() => {
-      pending.current = null;
-      setEnding(false);
+    })().catch(() => false).then((success) => {
+      if (!success) {
+        pending.current = null;
+        dispatch(setSessionEnding(null));
+      }
+      return success;
     });
     pending.current = request;
     return request;

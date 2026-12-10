@@ -5,6 +5,7 @@ import LeftPart from "./LeftPart";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { updateMainLayout } from "@/redux/slices/LayoutSlice";
 import WhatsAppLoading from "../loader/WhatsAppLoading";
+import SessionEndingSkeleton from "../loader/SessionEndingSkeleton";
 import { setRightPartActive } from "@/redux/slices/ChatSlice";
 import CallTestPanel from "../call/CallTestPanel";
 import AudioCallInterface from "../call/AudioCallInterface";
@@ -25,6 +26,7 @@ export default function MainLayout({
   const showCalls = pathname === "/calls";
   const swidth = useAppSelector((store) => store.layout.screenSize.width);
   const mainLoader = useAppSelector((store) => store.layout.mainLoader);
+  const sessionEnding = useAppSelector((store) => store.layout.sessionEnding);
   const hasCall = useAppSelector((store) =>
     isActiveCall(store.call.status),
   );
@@ -52,19 +54,19 @@ export default function MainLayout({
   }, [selectedContact]);
   if (mainLoader) return <WhatsAppLoading animateClass="loading-progress2" />;
   return (
-    <section className={`relative w-full flex overflow-hidden ${showCalls || conversationActive ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
-      <AudioCallInterface />
-      {process.env.NODE_ENV === "development" && hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
-        <CallTestPanel />
-      )}
-      {/* sidebar */}
-      <SideBar sidebarpop={sidebarpop && mainLayout.leftpart} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
-      {/* participant and contact list */}
-      <LeftPart sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
-      {/* chat Area */}
-      <DocumentDraftContext.Provider value={documentDraft}>
-        <div className={mainLayout.rightpart ? "contents" : "hidden"}>{children}</div>
-      </DocumentDraftContext.Provider>
-    </section>
+    <>
+      <section inert={Boolean(sessionEnding)} className={`relative w-full flex overflow-hidden ${showCalls || conversationActive ? "h-dvh max-h-dvh shrink-0" : "h-full grow"}`}>
+        <AudioCallInterface />
+        {process.env.NODE_ENV === "development" && hasCall && (showCalls || !selectedContact || !mainLayout.rightpart || inviteTemplate) && (
+          <CallTestPanel />
+        )}
+        <SideBar sidebarpop={sidebarpop && mainLayout.leftpart} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
+        <LeftPart sidebarpop={sidebarpop} setSidebarPop={setSidebarPop} mainLayout={mainLayout} />
+        <DocumentDraftContext.Provider value={documentDraft}>
+          <div className={mainLayout.rightpart ? "contents" : "hidden"}>{children}</div>
+        </DocumentDraftContext.Provider>
+      </section>
+      {sessionEnding && <SessionEndingSkeleton reason={sessionEnding} />}
+    </>
   );
 }
