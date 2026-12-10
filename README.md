@@ -196,6 +196,14 @@ This project evolved through multiple phases:
 
 ---
 
+## Google Contacts import
+
+On Chrome, open **Add Contact → Import contacts → Import from Google Contacts**. Choose a Google account and grant read-only access. The app reads contact names and phone numbers and imports them through the existing vCard flow.
+
+Enable the Google People API and create a Google OAuth client with application type **Web application**. Add the app's frontend origins to the client's **Authorized JavaScript origins** and configure the consent screen for `https://www.googleapis.com/auth/contacts.readonly`. For a consent screen in testing mode, add the Google accounts that will test the import. Set `NEXT_PUBLIC_GOOGLE_CONTACTS_CLIENT_ID` in the frontend environment before building or starting Next.js. This flow uses the public client ID. [Google People API setup](https://developers.google.com/people/quickstart/js)
+
+For local development, add `http://localhost:3000` as an authorized origin if that is where Next.js runs. Copy the client ID ending in `.apps.googleusercontent.com` into `frontend/.env.local`, then restart Next.js. The Google API key and OAuth client secret are separate credentials. [Google OAuth client setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid)
+
 ## Socket.IO security and call reliability
 
 Set these on the backend. The frontend still connects through its existing

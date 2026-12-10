@@ -1,9 +1,9 @@
 "use client";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import CountryPicker from "../CountryPicker";
 import { Import, LoaderCircle, Plus, RefreshCcw, X } from "lucide-react";
 import useApi from "@/hooks/useApi";
-import { useAppDispatch } from "@/redux/Store";
+import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import {
   addContact,
   bulkAddContact,
@@ -16,6 +16,7 @@ import { formatBytes } from "@/utils/formatBytes";
 import { createVCF } from "@/utils/createVCF";
 import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 import ContactSyncDialog from "./ContactSyncDialog";
+import GoogleContactImport from "./GoogleContactImport";
 type ImportedContact = {
   name: string[];
   tel: string[];
@@ -27,8 +28,7 @@ export default function Form() {
   const [mobileNumber, setMobileNumber] = useState<string | null>(null);
   const [toggle, setToggle] = useState<boolean>(false);
   const [name, setName] = useState<string>("");
-  const importRef = useRef<HTMLDivElement>(null);
-  const manualRef = useRef<HTMLDivElement>(null);
+  const accountCountryCode = useAppSelector((state) => state.user.userInfo?.phoneCode ?? "");
   const [vcfFile, setVcfFile] = useState<File | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [showQR, setShowQR] = useState(false);
@@ -80,14 +80,14 @@ export default function Form() {
     "application/octet-stream",
     "",
   ]);
-  const handleImport = (File: File) => {
+  const handleImport = async (File: File) => {
     const formData = new FormData();
     if (!File || !ALLOWED_MIME_TYPES.has(File.type.toLowerCase())) {
       toast.error("Invalid File Selected !");
       return;
     }
     formData.append("vcf", File);
-    sendRequest("api/contacts/import", "POST", formData)
+    await sendRequest("api/contacts/import", "POST", formData)
       .then((result) => {
         if (result.success) {
           const data = result.data as Contact[];
@@ -160,7 +160,7 @@ export default function Form() {
   return (
     <section
       id="ContactForm"
-      className="relative flex grow items-center justify-center bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)] p-4"
+      className="relative flex min-h-0 grow items-center justify-center overflow-y-auto bg-[color-mix(in_srgb,var(--color-bgpri)_10%,var(--color-bgsec)_100%)] p-4"
     >
       {showQR ? (
         <>
@@ -188,9 +188,7 @@ export default function Form() {
           </div>
           {toggle ? (
             <article
-              ref={importRef}
-              style={{ height: `${manualRef.current?.clientHeight}px` }}
-              className={`p-2 md:p-4 rounded-2xl bg-bgpri/25 flex flex-col items-center justify-center gap-4 w-full max-w-100`}
+              className="my-auto flex w-full max-w-100 flex-col items-center gap-4 rounded-2xl bg-bgpri/25 p-2 md:p-4"
             >
               <h3 className="text-2xl lg:text-3xl font-medium my-3 tracking-wide">
                 Import contacts
@@ -210,6 +208,7 @@ export default function Form() {
                     />
                   )}
                 </button>
+                <GoogleContactImport countryCode={accountCountryCode} disabled={loading || syncLoading} onImport={handleImport} />
                 <button
                   className={`rounded-full mt-4 py-2.5 px-4 w-full border border-borderhl cursor-pointer font-medium hover:bg-pri/40 active:bg-pri/40 transition-all duration-700 break-all line-clamp-1 flex flex-nowrap items-center justify-center gap-2 relative ${showQR && "bg-pri/40"}`}
                   onClick={() => setShowQR(true)}
@@ -296,7 +295,6 @@ export default function Form() {
             </article>
           ) : (
             <article
-              ref={manualRef}
               className={`p-2 md:p-4 rounded-2xl bg-bgpri/25 flex flex-col items-center justify-center gap-4 w-full max-w-100`}
             >
               <h3 className="text-2xl lg:text-3xl font-medium my-3 tracking-wide">

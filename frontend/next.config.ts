@@ -5,6 +5,12 @@ const nextConfig: import("next").NextConfig = {
     agentUpgrade: false,
   },
   devIndicators: false,
+  async headers() {
+    return [{
+      source: "/contact",
+      headers: [{ key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" }],
+    }];
+  },
   reactStrictMode: false, // Prevents useEffect from running twice in dev mode
   images: {
     remotePatterns: [
