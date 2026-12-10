@@ -3,7 +3,7 @@
 ## Description
 
 Built a real-time web messaging app for desktop and mobile browsers with one-to-one voice calls, read receipts, file sharing, and Google Contacts import. Implemented call recovery for brief connection interruptions and browser-side caching for shared media.
-
+ 
 ## Tech Stack
 
 Next.js, React, TypeScript, Tailwind CSS, Redux Toolkit, Node.js, Express, MongoDB, Mongoose, Redis, Socket.IO, WebRTC, Cloudinary, IndexedDB, Firebase Authentication, and Google People API.
