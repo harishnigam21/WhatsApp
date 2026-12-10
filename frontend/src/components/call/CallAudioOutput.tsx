@@ -80,7 +80,7 @@ export default function CallAudioOutput() {
             {hasPicker && <button type="button" disabled={busy} onClick={() => void switchOutput()}
               className="min-h-10 rounded-lg px-2 text-pri hover:bg-borderhl/30">Choose another device</button>}
           </>
-        ) : <p className="text-txsec">Use your device’s audio controls to switch speakers.</p>}
+        ) : <p className="text-txsec">Audio output switching is unavailable in this browser. The call uses your device’s current audio output.</p>}
         {error && <p role="status" className="text-danger">{error}</p>}
       </div>
     </details>

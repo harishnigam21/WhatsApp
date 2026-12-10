@@ -344,13 +344,13 @@ const MessageBody = ({
             })}
           </div>
         )}
-        {!selectedFor && <div className={`absolute top-0.5 right-0.5 ${options ? "" : "pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-within:opacity-100"}`}>
+        {!selectedFor && <div className={`absolute -top-1.5 -right-1 ${options ? "" : "pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-within:opacity-100"}`}>
           <button
             ref={downRef}
             type="button"
             aria-label="Message actions"
             aria-expanded={options}
-            className="rounded-full bg-bgsec/80 p-1 text-txsec hover:text-txpri"
+            className="rounded-full p-1 text-txsec hover:text-txpri cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
               setOptions((prev) => !prev);
