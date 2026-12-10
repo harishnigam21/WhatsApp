@@ -6,8 +6,18 @@ import { serverFetch } from "@/utils/serverApi";
 import type { Metadata } from "next";
 import { cache, type ReactNode } from "react";
 
-type InviteResponse = { invite: true; inviteContact: InviteRecipient | null };
-const loadChat = cache((id: string) => serverFetch<selectedContactType | InviteResponse>(`api/chat/${id}`, "GET"));
+const loadChat = cache((id: string) => serverFetch<selectedContactType>(`api/chat/${id}`, "GET"));
+
+function getInviteRecipient(body: unknown): InviteRecipient | null {
+  if (!body || typeof body !== "object" || !("inviteContact" in body)) return null;
+  const contact = body.inviteContact;
+  if (!contact || typeof contact !== "object" ||
+    !("fullPhone" in contact) || typeof contact.fullPhone !== "string") return null;
+  return {
+    fullPhone: contact.fullPhone,
+    name: "name" in contact && typeof contact.name === "string" ? contact.name : undefined,
+  };
+}
 
 function chatIdFromRoute(cid: string) {
   const decoded = decodeURIComponent(cid);
@@ -34,7 +44,7 @@ export default async function ChatLayout({ children, params }: {
   return (
     <>
       <Shell dataChat={response.success && data && "messages" in data ? data : null} invite={response.status === 404} />
-      <RightPart inviteRecipient={data && "inviteContact" in data ? data.inviteContact : null}>{children}</RightPart>
+      <RightPart inviteRecipient={response.status === 404 ? getInviteRecipient(response.errorData) : null}>{children}</RightPart>
     </>
   );
 }

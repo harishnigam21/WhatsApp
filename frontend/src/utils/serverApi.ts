@@ -6,7 +6,7 @@ export async function serverFetch<T>(
   method?: string,
   body?: unknown,
   customHeaders?: Record<string, string>,
-): Promise<{ success: boolean; data: T | null; status: number }> {
+): Promise<{ success: boolean; data: T | null; status: number; errorData?: unknown }> {
   const cookieStore = await cookies();
   const token = cookieStore.get("actk")?.value || "";
   const jwt = cookieStore.get("jwt")?.value || null;
@@ -29,5 +29,5 @@ export async function serverFetch<T>(
     redirect("/login");
   }
 
-  return { success: false, data: null, status: response.status };
+  return { success: false, data: null, status: response.status, errorData: modResponse };
 }

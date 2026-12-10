@@ -170,7 +170,7 @@ export default function Contact({
           </div>
         </div>
         {/* other contacts */}
-        {filteredContacts.map((item, i) => (
+        {filteredContacts.filter((item) => !showLookup || item.fullPhone !== phone).map((item, i) => (
           <ContactList
             key={`contact/other/${i}`}
             item={item}

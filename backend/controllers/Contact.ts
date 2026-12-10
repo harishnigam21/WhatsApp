@@ -28,15 +28,25 @@ export const lookupContact = async (req: AuthRequest, res: Response) => {
       return res.set("Retry-After", String(windowSeconds)).status(429)
         .json({ message: "Too many lookups. Try again in a minute." });
     }
+    const [registeredUser, savedContact] = await Promise.all([
+      User.findOne({ fullPhone: phone }).select("_id").lean(),
+      Contacts.findOne({ userId: req.user!._id, fullPhone: phone }).select("name pic").lean(),
+    ]);
     // Older accounts may only have the two phone fields. Country codes use one to three digits.
-    const user = await User.findOne({ fullPhone: phone }).select("name").lean() ??
-      await User.findOne({
-        $or: [2, 3, 4].map((split) => ({
-          phoneCode: phone.slice(0, split),
-          phone: phone.slice(split),
-        })),
-      }).select("name").lean();
-    return res.json({ user: user ? { id: String(user._id), name: user.name } : null });
+    const user = registeredUser ?? await User.findOne({
+      $or: [2, 3, 4].map((split) => ({
+        phoneCode: phone.slice(0, split),
+        phone: phone.slice(split),
+      })),
+    }).select("_id").lean();
+    return res.json({
+      user: user ? { id: String(user._id) } : null,
+      contact: savedContact ? {
+        id: String(savedContact._id),
+        name: savedContact.name?.trim() || null,
+        pic: savedContact.pic || null,
+      } : null,
+    });
   } catch (error) {
     return getServerError(res, error, "lookupContact");
   }

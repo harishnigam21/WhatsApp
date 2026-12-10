@@ -72,12 +72,14 @@ export default function ActiveContact({
   const hasFavorites = mainChats.some(({ _id }) => preferences?.[_id]?.favorite);
   const hasPinned = mainChats.some(({ _id }) => preferences?.[_id]?.pinned);
   const filter = (!hasFavorites && filterSelected === "favorites") || (!hasPinned && filterSelected === "pinned") ? "all" : filterSelected;
+  const showLookup = searchVisible && !archiveOpen && !selection && phone;
   const openArchive = (open: boolean) => {
     setSearch("");
     setSelection(null);
     setArchiveOpen(open);
   };
   const shownContacts = (search.trim() ? filteredContacts : sortedContacts).filter((item) => {
+    if (showLookup && item.fullPhone === phone) return false;
     const archived = Boolean(preferences?.[item._id]?.archived);
     if (archiveOpen || archived) return archiveOpen && archived;
     if (filter === "restricted") return preferences?.[item._id]?.restricted;
@@ -89,7 +91,6 @@ export default function ActiveContact({
     return filter === "all";
   });
   const showSections = !archiveOpen && filter === "all";
-  const showLookup = searchVisible && !archiveOpen && !selection && phone;
   const pinnedChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.pinned) : [];
   const favoriteChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : [];
   const otherChats = showSections ? shownContacts.filter(({ _id }) => !preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : shownContacts;

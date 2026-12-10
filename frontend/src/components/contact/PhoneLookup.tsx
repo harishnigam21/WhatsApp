@@ -3,10 +3,15 @@
 import useApi from "@/hooks/useApi";
 import { setSelectedContactLoading } from "@/redux/slices/ChatSlice";
 import { useAppDispatch } from "@/redux/Store";
+import { UserRound } from "lucide-react";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-type LookupResult = { user: { id: string; name: string } | null };
+type LookupResult = {
+  user: { id: string } | null;
+  contact: { id: string; name: string | null; pic: string | null } | null;
+};
 
 export default function PhoneLookup({
   phone,
@@ -18,6 +23,7 @@ export default function PhoneLookup({
   const { sendRequest } = useApi<LookupResult>();
   const [result, setResult] = useState<LookupResult | null>(null);
   const [error, setError] = useState("");
+  const [failedPic, setFailedPic] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const dispatch = useAppDispatch();
   const router = useRouter();
@@ -44,8 +50,9 @@ export default function PhoneLookup({
   }, [attempt, phone, sendRequest]);
 
   const openResult = () => {
-    if (result?.user) {
-      const path = `/c=${result.user.id}`;
+    const chatId = result?.user?.id ?? result?.contact?.id;
+    if (chatId) {
+      const path = `/c=${chatId}`;
       if (pathname !== path) {
         dispatch(setSelectedContactLoading(true));
         router.push(path);
@@ -56,10 +63,17 @@ export default function PhoneLookup({
     onOpen?.();
   };
 
+  const pic = result?.contact?.pic;
+  const name = result?.contact?.name;
   return (
     <div className="mx-3 my-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-bgsec px-3 py-2 text-sm">
+      <div className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-pri/15 text-pri">
+        {pic && pic !== failedPic ? (
+          <Image src={pic} alt="" width={40} height={40} className="size-full object-cover" onError={() => setFailedPic(pic)} />
+        ) : <UserRound size={20} aria-hidden />}
+      </div>
       <div className="min-w-0 flex-1">
-        {result?.user && <p className="truncate font-medium">{result.user.name}</p>}
+        {name && <p className="truncate font-medium">{name}</p>}
         <p className="tabular-nums text-txsec">{phone}</p>
       </div>
       {result || error ? (

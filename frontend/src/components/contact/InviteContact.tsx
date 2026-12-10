@@ -142,9 +142,9 @@ export default function InviteContact({
   }, [attempt, sendRequest, smsNumber, visible]);
 
   const appName = process.env.NEXT_PUBLIC_PROJECT_NAME || "the chat app";
-  const label =
-    recipient?.name?.trim() || recipient?.fullPhone || "this contact";
   const recipientName = recipient?.name?.trim();
+  const recipientPhone = recipient?.fullPhone?.trim();
+  const inviteTitle = recipientPhone ? `Invite ${recipientPhone}` : "Send an invitation";
   const defaultNote = `Hi${recipientName ? ` ${recipientName}` : ""}! I'd love to chat with you on ${appName}. Use this link to join me.`;
   const note = draft?.recipient === phone ? draft.text : defaultNote;
   const shareText = note.trim() || defaultNote;
@@ -195,18 +195,10 @@ export default function InviteContact({
       <div className="my-auto w-full max-w-sm space-y-4 rounded-3xl border border-borderhl/35 bg-chat-list p-5 text-center sm:p-7">
         <InviteIllustration />
         <div className="space-y-1">
-          <h1 className="wrap-break-word text-xl font-semibold">Invite {label}</h1>
+          <h1 className="wrap-break-word text-xl font-semibold">{inviteTitle}</h1>
           <p className="text-sm text-txsec">
-            {label === "this contact"
-              ? "This contact hasn’t"
-              : `${label} hasn’t`}{" "}
-            joined yet. Share an invitation so you can chat here.
+            {recipientName || "This contact"} hasn’t joined yet. Share an invitation so you can chat here.
           </p>
-          {recipient?.name?.trim() && recipient.fullPhone && (
-            <p className="pt-1 text-sm tabular-nums text-txsec">
-              {recipient.fullPhone}
-            </p>
-          )}
         </div>
         <label className="block space-y-1.5 text-left text-sm font-medium">
           <span>Invitation message</span>
