@@ -195,6 +195,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       : {
           _id: user._id,
           name: isInContact?.name || user.fullPhone || `${user.phoneCode}${user.phone}`,
+          saved: Boolean(isInContact),
           pic: isInContact ? user.pic : null,
           banner: isInContact ? user.banner : null,
           phone: user.phone,

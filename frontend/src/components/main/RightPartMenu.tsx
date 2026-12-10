@@ -8,6 +8,7 @@ import {
   ArchiveRestore,
   BookCopy,
   CircleX,
+  CircleMinus,
   ClockFading,
   Download,
   Heart,
@@ -15,6 +16,8 @@ import {
   Palette,
   Search,
   SquareCheck,
+  Trash,
+  UserPlus,
   Video,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -37,6 +40,9 @@ export default function RightPartMenu({
   const dispatch = useAppDispatch();
   const router = useRouter();
   const preference = useAppSelector((state) => state.chat.preferences?.[contactId]);
+  const canSave = useAppSelector((state) => state.user.userInfo?._id !== contactId &&
+    Boolean(state.chat.selectedContact?.phone) && !state.chat.selectedContact?.saved &&
+    !state.chat.Contacts.some((contact) => contact.member && contact._id === contactId));
   const settings = useChatSettings(contactId, contactName);
   useUnFocus("rightellipsis", setOptions, optionRef);
 
@@ -70,6 +76,7 @@ export default function RightPartMenu({
         { name: "Video Call", icon: Video, mobileOnly: true, disabled: true },
         { name: "Search", icon: Search, mobileOnly: true, onclick: () => open("search") },
         { name: "Contact info", icon: Info, onclick: () => open("summary") },
+        ...(canSave ? [{ name: "Save contact", icon: UserPlus, onclick: () => open("save") }] : []),
         {
           name: "Select messages",
           icon: SquareCheck,
@@ -84,6 +91,8 @@ export default function RightPartMenu({
         { name: preference?.favorite ? "Remove from favorites" : "Add to favorites", icon: Heart, onclick: toggleFavorite, disabled: settings.savingPreference },
         { name: preference?.list ? "Edit chat list" : "Add to list", icon: BookCopy, onclick: () => open("list") },
         { name: settings.exporting ? "Exporting chat…" : "Export chat", icon: Download, onclick: exportChat, disabled: settings.exporting },
+        { name: "Clear chat", icon: CircleMinus, onclick: () => open("clear") },
+        { name: "Delete conversation", icon: Trash, onclick: () => open("delete") },
         {
           name: "Close chat",
           icon: CircleX,

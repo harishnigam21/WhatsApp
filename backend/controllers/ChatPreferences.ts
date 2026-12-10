@@ -108,7 +108,15 @@ export async function markAllChatsUnread(req: AuthRequest, res: Response) {
   }
 }
 
-export async function deletePersonalChat(req: AuthRequest, res: Response) {
+export function deletePersonalChat(req: AuthRequest, res: Response) {
+  return removePersonalHistory(req, res, true);
+}
+
+export function clearPersonalChat(req: AuthRequest, res: Response) {
+  return removePersonalHistory(req, res, false);
+}
+
+async function removePersonalHistory(req: AuthRequest, res: Response, hideChat: boolean) {
   const { id } = req.params;
   const owner = String(req.user!._id);
   if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id)) {
@@ -125,15 +133,16 @@ export async function deletePersonalChat(req: AuthRequest, res: Response) {
         $or: [{ sender_id: user, receiver_id: contact }, { sender_id: contact, receiver_id: user }],
       }, { $addToSet: { inTrash: user } }, { session });
       await Conversation.updateMany({ participants }, {
-        $addToSet: { hiddenFor: user },
+        ...(hideChat && { $addToSet: { hiddenFor: user } }),
         $unset: { [`lastMessage.${owner}`]: "", [`unreadCounts.${owner}`]: "" },
       }, { session, timestamps: false });
+      const reset = hideChat ? { archived: false, pinned: false, markedUnread: false } : { markedUnread: false };
       return ChatPreference.findOneAndUpdate(
         {
           _id: `${owner}:${contactId}`,
-          $or: [{ archived: true }, { pinned: true }, { markedUnread: true }],
+          $or: Object.keys(reset).map((key) => ({ [key]: true })),
         },
-        { $set: { archived: false, pinned: false, markedUnread: false } },
+        { $set: reset },
         { session, returnDocument: "after" },
       ).select(fields).lean();
     });
@@ -142,9 +151,9 @@ export async function deletePersonalChat(req: AuthRequest, res: Response) {
       io.to([...devices]).emit("chatChanged", { contactId });
       if (preference) io.to([...devices]).emit("chatPreferenceUpdated", withPreferenceDefaults(preference));
     }
-    return res.json({ success: true });
+    return res.json({ success: true, preference: preference ? withPreferenceDefaults(preference) : null });
   } catch (error) {
-    return getServerError(res, error, "deletePersonalChat");
+    return getServerError(res, error, hideChat ? "deletePersonalChat" : "clearPersonalChat");
   }
 }
 

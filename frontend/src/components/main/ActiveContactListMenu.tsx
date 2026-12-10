@@ -15,9 +15,11 @@ import {
   Pin,
   PinOff,
   Trash,
+  UserPlus,
 } from "lucide-react";
 import { useRef } from "react";
 import toast from "react-hot-toast";
+import type { ChatAction } from "./ChatActionDialog";
 
 export default function ActiveContactListMenu({
   setOptions,
@@ -25,12 +27,16 @@ export default function ActiveContactListMenu({
   contactName,
   archived,
   triggerId,
+  canSave,
+  onAction,
 }: {
   setOptions: React.Dispatch<React.SetStateAction<boolean>>;
   contactId: string;
   contactName: string;
   archived: boolean;
   triggerId: string;
+  canSave: boolean;
+  onAction: (action: ChatAction) => void;
 }) {
   const optionRef = useRef<HTMLOListElement>(null);
   const settings = useChatSettings(contactId, contactName);
@@ -55,11 +61,21 @@ export default function ActiveContactListMenu({
         { icon: MessageSquareText, name: preference?.markedUnread ? "Clear unread marker" : "Mark as unread", changes: { markedUnread: !preference?.markedUnread } },
         { icon: preference?.favorite ? HeartMinus : HeartPlus, name: preference?.favorite ? "Remove from favorites" : "Add to favorites", changes: { favorite: !preference?.favorite } },
         { icon: BookCopy, name: "Add to list" },
-        { icon: CircleMinus, name: "Clear Chat" },
-        { icon: Trash, name: "Delete Chat" },
       ].map(({ icon: Icon, name, changes }) => (
         <li key={name} className="w-full">
           <button type="button" disabled={!changes || settings.savingPreference} onClick={() => { if (changes) void save(changes); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium enabled:hover:bg-borderhl/40 disabled:opacity-50">
+            <Icon size={16} aria-hidden />
+            {name}
+          </button>
+        </li>
+      ))}
+      {([
+        ...(canSave ? [{ icon: UserPlus, name: "Save contact", action: "save" as const }] : []),
+        { icon: CircleMinus, name: "Clear chat", action: "clear" as const },
+        { icon: Trash, name: "Delete conversation", action: "delete" as const },
+      ]).map(({ icon: Icon, name, action }) => (
+        <li key={action} className="w-full">
+          <button type="button" onClick={() => onAction(action)} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium hover:bg-borderhl/40">
             <Icon size={16} aria-hidden />
             {name}
           </button>

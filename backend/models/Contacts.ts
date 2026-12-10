@@ -25,12 +25,10 @@ const ContactSchema = new Schema(
       type: String,
       required: true,
       trim: true,
-      index: true,
-      unique: true,
     },
   },
   { timestamps: true },
 );
-ContactSchema.index({ userId: 1, fullPhone: 1 });
+ContactSchema.index({ userId: 1, fullPhone: 1 }, { unique: true, name: "contact_owner_phone" });
 ContactSchema.index({ userId: 1, phone: 1, phoneCode: 1 });
 export default mongoose.model("contacts", ContactSchema);

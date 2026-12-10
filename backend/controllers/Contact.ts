@@ -8,6 +8,7 @@ import crypto from "crypto";
 import ContactSyncSession from "../models/ContactSyncSession";
 import { io, userSocketIds } from "../server";
 import redis from "../config/redis_connect";
+import mongoose from "mongoose";
 
 export const lookupContact = async (req: AuthRequest, res: Response) => {
   const phone: unknown = req.body?.phone;
@@ -69,37 +70,45 @@ export const createContact = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: "Missing name" });
     }
 
-    if (typeof phone !== "string" || typeof phoneCode !== "string") {
+    const targetId = req.params.id;
+    let contactRegistered;
+    let phoneUp: string;
+    let cleanCode: string;
+    if (targetId !== undefined) {
+      if (typeof targetId !== "string" || !mongoose.isObjectIdOrHexString(targetId) ||
+        targetId.toLowerCase() === String(req.user!._id)) {
+        return res.status(400).json({ message: "Invalid contact" });
+      }
+      contactRegistered = await User.findById(targetId).select("pic phone phoneCode").lean();
+      if (!contactRegistered) return res.status(404).json({ message: "Contact not found" });
+      phoneUp = contactRegistered.phone;
+      cleanCode = contactRegistered.phoneCode;
+    } else {
+      if (typeof phone !== "string" || typeof phoneCode !== "string") {
+        return res.status(400).json({ message: "Invalid Phone Number" });
+      }
+      phoneUp = phone.replace(/\D/g, "");
+      cleanCode = phoneCode.trim();
+      if (cleanCode !== "+91" || !/^[6-9]\d{9}$/.test(phoneUp)) {
+        return res.status(400).json({ message: "Invalid Phone Number" });
+      }
+      contactRegistered = await User.findOne({ phone: phoneUp, phoneCode: cleanCode }).select("pic").lean();
+    }
+    const fullPhone = `${cleanCode}${phoneUp}`;
+    if (!/^\+[1-9]\d{6,14}$/.test(fullPhone)) {
       return res.status(400).json({ message: "Invalid Phone Number" });
     }
-
-    const phoneUp = phone.replace(/\D/g, "");
-    const cleanCode = phoneCode.trim();
     const cleanName = name.trim();
-
-    // Currently validating for India Only (+91 + 10 digits starting with 6-9)
-    if (cleanCode !== "+91" || !/^[6-9]\d{9}$/.test(phoneUp)) {
-      return res.status(400).json({ message: "Invalid Phone Number" });
-    }
-    const contactRegistered = await User.findOne({
-      phone: phoneUp,
-      phoneCode: cleanCode,
-    })
-      .select("name pic")
-      .lean();
     const contact = await Contacts.findOneAndUpdate(
       {
         userId: req.user!._id,
-        phone: phoneUp,
-        phoneCode: cleanCode,
+        fullPhone,
       },
       {
         $set: {
           name: cleanName,
-          fullPhone: `${cleanCode}${phoneUp}`,
         },
         $setOnInsert: {
-          userId: req.user!._id,
           phone: phoneUp,
           phoneCode: cleanCode,
         },

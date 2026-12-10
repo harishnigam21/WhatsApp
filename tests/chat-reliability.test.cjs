@@ -187,6 +187,9 @@ test("chat preferences and bulk unread apply only to the signed-in account", asy
   let update;
   let visibleChatsQuery;
   let unreadWrites;
+  let historyWrite;
+  let conversationWrite;
+  let preferenceReset;
   const session = {};
   const findResult = (rows) => ({
     lean: async () => rows,
@@ -204,6 +207,7 @@ test("chat preferences and bulk unread apply only to the signed-in account", asy
         io: { to: (devices) => ({ emit: (event, payload) => events.push({ devices, event, payload }) }) },
       };
       if (name === "../models/Conversation") return {
+        updateMany: async (filter, changes, options) => { conversationWrite = { filter, changes, options }; },
         find: (filter) => {
           visibleChatsQuery = filter;
           return { select: () => findResult([
@@ -212,7 +216,14 @@ test("chat preferences and bulk unread apply only to the signed-in account", asy
           ]) };
         },
       };
+      if (name === "../models/Message") return {
+        updateMany: async (filter, changes, options) => { historyWrite = { filter, changes, options }; },
+      };
       if (name === "../models/ChatPreference") return {
+        findOneAndUpdate: (filter, changes, options) => {
+          preferenceReset = { filter, changes, options };
+          return { select: () => ({ lean: async () => null }) };
+        },
         find: (filter) => {
           query = filter;
           return { select: () => findResult(unreadWrites
@@ -232,7 +243,7 @@ test("chat preferences and bulk unread apply only to the signed-in account", asy
     return originalLoad.call(this, name, parent, ...args);
   });
 
-  const { getChatPreferences, markAllChatsUnread, updateChatPreference: patch } = require("../backend/controllers/ChatPreferences.ts");
+  const { clearPersonalChat, deletePersonalChat, getChatPreferences, markAllChatsUnread, updateChatPreference: patch } = require("../backend/controllers/ChatPreferences.ts");
   const response = { json(body) { this.body = body; } };
   const request = { user: { _id: owner }, params: { id: peer }, body: { archived: true, owner: peer } };
   await getChatPreferences(request, response);
@@ -249,6 +260,20 @@ test("chat preferences and bulk unread apply only to the signed-in account", asy
   assert.deepEqual(unreadWrites[0].updateOne.update.$set, { markedUnread: true });
   assert.deepEqual(response.body, [{ contactId: other, archived: false, pinned: false, markedUnread: true }]);
   assert.deepEqual(events.at(-1), { devices: ["owner-device"], event: "chatPreferenceUpdated", payload: response.body[0] });
+
+  await clearPersonalChat(request, response);
+  assert.equal(String(historyWrite.changes.$addToSet.inTrash), owner);
+  assert.equal(historyWrite.filter.$or.length, 2);
+  assert.deepEqual(conversationWrite.filter.participants.map(String), [owner, peer].sort());
+  assert.equal(conversationWrite.changes.$addToSet, undefined);
+  assert.deepEqual(conversationWrite.changes.$unset, { [`lastMessage.${owner}`]: "", [`unreadCounts.${owner}`]: "" });
+  assert.deepEqual(preferenceReset.changes.$set, { markedUnread: false });
+  for (const write of [historyWrite, conversationWrite, preferenceReset]) assert.equal(write.options.session, session);
+
+  await deletePersonalChat(request, response);
+  assert.equal(String(conversationWrite.changes.$addToSet.hiddenFor), owner);
+  assert.deepEqual(preferenceReset.changes.$set, { archived: false, pinned: false, markedUnread: false });
+  assert.deepEqual(events.at(-1), { devices: ["owner-device"], event: "chatChanged", payload: { contactId: peer } });
 });
 
 test("reading a conversation leaves newer arrivals unread and receipts only the messages cleared", async (t) => {

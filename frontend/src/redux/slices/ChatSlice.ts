@@ -47,6 +47,7 @@ export interface ActiveContact {
   lastMessage: MessageType;
   unread: number;
   fullPhone: string;
+  saved?: boolean;
 }
 export interface ChatPreference {
   contactId: string;
@@ -63,6 +64,7 @@ export interface ChatPreference {
 export interface selectedContactType {
   _id: string;
   name: string;
+  saved?: boolean;
   phone: string;
   phoneCode: string;
   pic: string | null;
@@ -210,6 +212,10 @@ const ChatSlice = createSlice({
     },
     addContact: (state, action: PayloadAction<Contact>) => {
       const contact = action.payload;
+      if (state.selectedContact?._id === contact._id) {
+        state.selectedContact.name = contact.name;
+        state.selectedContact.saved = true;
+      }
       const inACList = state.activeContacts.findIndex(
         (item) => item.fullPhone === contact.fullPhone,
       );
@@ -218,6 +224,7 @@ const ChatSlice = createSlice({
           ...state.activeContacts[inACList],
           name: contact.name,
           pic: contact.pic,
+          saved: true,
         };
       }
       const findContact = state.Contacts.findIndex(

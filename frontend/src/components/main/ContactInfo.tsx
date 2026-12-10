@@ -1,20 +1,20 @@
 import { useUnFocus } from "@/hooks/useUnFocus";
 import useApi from "@/hooks/useApi";
 import { useChatSettings } from "@/hooks/useChatSettings";
+import { useChatManagement } from "@/hooks/useChatManagement";
 import { ChatWallpaper, chatThemes } from "@/components/chat/ChatWallpaper";
 import { prepareChatWallpaper, useChatWallpaper } from "@/hooks/useChatWallpaper";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { requestChatSync, updateChatTimer, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
-import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, ClockFading, Download, Flag, Heart, Palette, Pen, Pin, Search, Shield, Star, Trash, X } from "lucide-react";
+import { updateChatTimer, type ChatPreference, type selectedContactType } from "@/redux/slices/ChatSlice";
+import { Archive, ArchiveRestore, ArrowLeft, Ban, Bell, BookCopy, Check, ChevronRight, CircleMinus, ClockFading, Download, Flag, Heart, Palette, Pen, Pin, Search, Shield, Star, Trash, UserPlus, X } from "lucide-react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 import { MdPermMedia } from "react-icons/md";
 import ConversationAudioCallButton from "../call/ConversationAudioCallButton";
 import ContactMessageLibrary, { type LibraryView } from "./ContactMessageLibrary";
 
-type View = "summary" | "edit" | "theme" | "list" | "timer" | "delete" | "block" | "report" | LibraryView;
-export type ContactInfoView = "summary" | "search" | "theme" | "list" | "timer";
+type View = ContactInfoView | "edit" | "block" | "report" | LibraryView;
+export type ContactInfoView = "summary" | "search" | "theme" | "list" | "timer" | "save" | "clear" | "delete";
 const timers = [[0, "Off"], [86_400, "24 hours"], [604_800, "7 days"], [7_776_000, "90 days"]] as const;
 
 const fieldStyle = "mt-2 w-full rounded-xl border border-borderhl/40 bg-bgpri px-3 py-2.5 text-txpri outline-none focus:border-pri/70";
@@ -91,13 +91,15 @@ function ContactInfoContent({ contact, close, initialView }: {
   const [feedback, setFeedback] = useState("");
   const owner = useAppSelector((state) => state.user.userInfo?._id);
   const isSelf = owner === contact._id;
+  const inContacts = useAppSelector((state) => state.chat.Contacts.some((item) => item.member && item._id === contact._id));
+  const isSaved = contact.saved || inContacts;
   const wallpaper = useChatWallpaper(owner, contact._id);
   const [savingWallpaper, setSavingWallpaper] = useState(false);
-  const router = useRouter();
   const dispatch = useAppDispatch();
   const timerRequest = useApi<{ seconds: number; updatedAt: string }>();
   const currentTimer = contact.disappearing?.seconds ?? 0;
   const settings = useChatSettings(contact._id, contact.name);
+  const management = useChatManagement(contact._id);
   const actions = useApi();
   const api = `api/chat/${contact._id}`;
   const changeView = (next: View) => {
@@ -131,11 +133,7 @@ function ContactInfoContent({ contact, close, initialView }: {
 
   const saveName = async () => {
     if (!input.trim()) return;
-    const result = await actions.sendRequest("api/contacts/new", "POST", {
-      name: input.trim(), phone: contact.phone, phoneCode: contact.phoneCode,
-    });
-    if (!result.success) return setFeedback("Couldn’t save the contact name.");
-    router.refresh();
+    if (!await management.saveContact(input)) return setFeedback("Couldn’t save the contact name.");
     changeView("summary");
   };
 
@@ -144,12 +142,12 @@ function ContactInfoContent({ contact, close, initialView }: {
     if (!(await settings.exportChat())) setFeedback("Couldn't export the chat. Try again.");
   };
 
-  const deleteChat = async () => {
-    const result = await actions.sendRequest(api, "DELETE");
-    if (!result.success) return setFeedback("Couldn’t delete the chat. Try again.");
-    dispatch(requestChatSync(contact._id));
-    close();
-    router.replace("/");
+  const removeHistory = async (action: "clear" | "delete") => {
+    if (!await management.removeHistory(action)) {
+      return setFeedback(action === "clear" ? "Couldn’t clear the chat. Try again." : "Couldn’t delete the conversation. Try again.");
+    }
+    if (action === "delete") close();
+    else changeView("summary");
   };
 
   const submitReport = async () => {
@@ -160,8 +158,8 @@ function ContactInfoContent({ contact, close, initialView }: {
   };
 
   const title: Record<View, string> = {
-    summary: "Contact info", edit: "Edit contact", theme: "Chat theme", list: "Chat list",
-    delete: "Delete chat", media: "Media, links and docs", links: "Media, links and docs",
+    summary: "Contact info", edit: "Edit contact", save: "Save contact", theme: "Chat theme", list: "Chat list",
+    clear: "Clear chat", delete: "Delete conversation", media: "Media, links and docs", links: "Media, links and docs",
     block: preference?.blocked ? "Unblock contact" : "Block contact", report: "Report contact",
     docs: "Media, links and docs", starred: "Starred messages", pinned: "Pinned messages", search: "Search messages", timer: "Disappearing messages",
   };
@@ -173,7 +171,7 @@ function ContactInfoContent({ contact, close, initialView }: {
           {view === "summary" ? <X size={21} /> : <ArrowLeft size={21} />}
         </button>
         <h2 className="flex-1 font-medium">{title[view]}</h2>
-        {view === "summary" && contact.phone && (
+        {view === "summary" && !isSelf && isSaved && contact.phone && (
           <button type="button" aria-label="Edit contact name" className="rounded-full p-2 hover:bg-borderhl/40" onClick={() => { setInput(contact.name); changeView("edit"); }}><Pen size={18} /></button>
         )}
       </header>
@@ -190,6 +188,7 @@ function ContactInfoContent({ contact, close, initialView }: {
             <p className="text-sm tabular-nums text-txsec">{contact.phoneCode} {contact.phone}</p>
             {contact.bio && <p className="max-w-full break-words text-center text-sm text-txsec">{contact.bio}</p>}
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {!isSelf && !isSaved && contact.phone && <button type="button" onClick={() => { setInput(""); changeView("save"); }} className="flex min-h-11 items-center gap-2 rounded-full border border-borderhl/50 bg-bgsec px-4 text-sm font-medium hover:bg-borderhl/35"><UserPlus size={17} aria-hidden /> Save contact</button>}
               {!preference?.blocked && <div className="rounded-full border border-borderhl/50 bg-bgsec text-pri"><ConversationAudioCallButton receiverId={contact._id} /></div>}
               <button type="button" onClick={() => changeView("search")} className="flex min-h-11 items-center gap-2 rounded-full border border-borderhl/50 bg-bgsec px-4 text-sm font-medium text-txpri transition-colors hover:bg-borderhl/35"><Search size={17} /> Search</button>
             </div>
@@ -216,24 +215,26 @@ function ContactInfoContent({ contact, close, initialView }: {
                 <Row icon={<Flag size={19} />} danger onClick={() => { setInput(""); changeView("report"); }}>Report contact</Row>
               </>
             )}
-            <Row icon={<Trash size={19} />} danger onClick={() => changeView("delete")}>Delete chat</Row>
+            <Row icon={<CircleMinus size={19} />} danger onClick={() => changeView("clear")}>Clear chat</Row>
+            <Row icon={<Trash size={19} />} danger onClick={() => changeView("delete")}>Delete conversation</Row>
           </SettingsGroup>
         </div>
       )}
       {(view === "media" || view === "links" || view === "docs" || view === "starred" || view === "pinned" || view === "search") && (
         <ContactMessageLibrary contactId={contact._id} view={view} setView={changeView} />
       )}
-      {(view === "edit" || view === "list") && (
+      {(view === "edit" || view === "save" || view === "list") && (
         <form className="space-y-3 p-4" onSubmit={(event) => {
           event.preventDefault();
-          if (view === "edit") void saveName();
+          if (view !== "list") void saveName();
           else void savePreference({ list: input }).then((saved) => { if (saved) changeView("summary"); });
         }}>
-          <label className="block text-sm">{view === "edit" ? "Contact name" : "List name"}
-            <input value={input} required={view === "edit"} maxLength={view === "edit" ? 80 : 32} onChange={(event) => setInput(event.target.value)} className={fieldStyle} />
+          {view === "save" && <p className="text-sm tabular-nums text-txsec">{contact.phoneCode}{contact.phone}</p>}
+          <label className="block text-sm">{view !== "list" ? "Contact name" : "List name"}
+            <input value={input} required={view !== "list"} maxLength={view !== "list" ? 80 : 32} onChange={(event) => setInput(event.target.value)} className={fieldStyle} />
           </label>
           {view === "list" && <p className="text-xs text-txpri/70">Clear the name to remove this chat from the list.</p>}
-          <button type="submit" disabled={settings.savingPreference || actions.loading} className={primaryButton}>Save</button>
+          <button type="submit" disabled={settings.savingPreference || management.busy} className={primaryButton}>Save</button>
         </form>
       )}
       {view === "theme" && (
@@ -294,10 +295,10 @@ function ContactInfoContent({ contact, close, initialView }: {
           </SettingsGroup>
         </div>
       )}
-      {view === "delete" && (
+      {(view === "clear" || view === "delete") && (
         <div className="space-y-3 p-4">
-          <p className="text-sm">Remove this chat and its message history from your account? The other person will keep their copy.</p>
-          <button type="button" onClick={() => void deleteChat()} disabled={actions.loading} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">Delete chat for me</button>
+          <p className="text-sm">{view === "clear" ? "Remove your message history and keep the conversation in your chat list." : "Remove the conversation and its message history from your chat list."} Other participants keep their messages.</p>
+          <button type="button" onClick={() => void removeHistory(view)} disabled={management.busy} className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-50">{view === "clear" ? "Clear chat for me" : "Delete conversation for me"}</button>
         </div>
       )}
       {view === "block" && (

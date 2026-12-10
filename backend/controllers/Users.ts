@@ -246,6 +246,7 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
     name: string;
     pic: string | null;
     fullPhone: string;
+    saved?: boolean;
     lastSeen?: Date;
   };
 
@@ -325,6 +326,7 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
           fullPhone: populatedContact.fullPhone,
           lastSeen: populatedContact.lastSeen,
           name: savedContact?.name || populatedContact.fullPhone,
+          saved: Boolean(savedContact),
           pic: savedContact ? populatedContact.pic || null : null,
         };
       }

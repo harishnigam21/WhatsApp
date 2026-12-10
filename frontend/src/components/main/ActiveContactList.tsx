@@ -9,6 +9,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useState } from "react";
 import ActiveContactListMenu from "./ActiveContactListMenu";
+import ChatActionDialog, { type ChatAction } from "./ChatActionDialog";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
 import { validatePhoneNumber } from "@/utils/validatePhoneNumber";
 
@@ -28,6 +29,8 @@ function ActiveContactList({
   const router = useRouter();
   const dispatch = useAppDispatch();
   const [options, setOptions] = useState<boolean>(false);
+  const [action, setAction] = useState<ChatAction | null>(null);
+  const saved = useAppSelector((store) => store.chat.Contacts.some((contact) => contact.fullPhone === item.fullPhone));
   const selectedContactID = useAppSelector(
     (store) => store.chat.selectedContact?._id,
   );
@@ -155,12 +158,18 @@ function ActiveContactList({
                   archived={archived}
                   triggerId={menuTriggerId}
                   setOptions={setOptions}
+                  canSave={!saved && !item.saved && item._id !== user?._id && Boolean(item.fullPhone)}
+                  onAction={(next) => {
+                    setOptions(false);
+                    setAction(next);
+                  }}
                 />
               )}
             </div>}
           </div>
         </div>
       </div>
+      {action && <ChatActionDialog action={action} contactId={item._id} label={action === "save" ? item.fullPhone : item.name} onClose={() => setAction(null)} />}
     </div>
   );
 }
