@@ -22,8 +22,30 @@ import { FirebaseError } from "firebase/app";
 const resendCooldown = 30_000;
 const resendWindow = 15 * 60_000;
 const maxCodes = 4;
+const pendingInvitationKey = "chat.signup.invitation";
 
-function clearCaptcha(challenge: { verifier: RecaptchaVerifier; element: HTMLElement } | null) {
+function readSignupInvitation(invitation?: string) {
+  const urlInvitation = new URLSearchParams(window.location.search).get("invite");
+  const fromLink = invitation || (urlInvitation && urlInvitation.length <= 1024 ? urlInvitation : undefined);
+  try {
+    if (fromLink) sessionStorage.setItem(pendingInvitationKey, fromLink);
+    return fromLink ?? sessionStorage.getItem(pendingInvitationKey);
+  } catch {
+    return fromLink;
+  }
+}
+
+function clearSignupInvitation() {
+  try {
+    sessionStorage.removeItem(pendingInvitationKey);
+  } catch {
+    // The browser can disable access to session storage.
+  }
+}
+
+function clearCaptcha(
+  challenge: { verifier: RecaptchaVerifier; element: HTMLElement } | null,
+) {
   if (!challenge) return;
   try {
     challenge.verifier.clear();
@@ -32,12 +54,21 @@ function clearCaptcha(challenge: { verifier: RecaptchaVerifier; element: HTMLEle
   }
 }
 
-export default function Main({ locked = false, invitation }: { locked?: boolean; invitation?: string }) {
+export default function Main({
+  locked = false,
+  invitation,
+}: {
+  locked?: boolean;
+  invitation?: string;
+}) {
   const [sendOTPLoading, setSendOTPLoading] = useState<boolean>(false);
   const otpSending = useRef(false);
   const sentAt = useRef<number[]>([]);
   const captchaHost = useRef<HTMLDivElement>(null);
-  const challengeRef = useRef<{ verifier: RecaptchaVerifier; element: HTMLElement } | null>(null);
+  const challengeRef = useRef<{
+    verifier: RecaptchaVerifier;
+    element: HTMLElement;
+  } | null>(null);
   const [loginLoading, setLoginLoading] = useState<boolean>(false);
   const { sendRequest: saveInfoRequest, loading: saveInfoLoading } = useApi();
   const { sendRequest: loginRequest } = useApi();
@@ -59,10 +90,17 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
     useState<ConfirmationResult | null>(null);
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const pendingInvitation = useRef(invitation);
+  useEffect(() => {
+    pendingInvitation.current = readSignupInvitation(invitation) ?? pendingInvitation.current;
+  }, [invitation]);
   useEffect(() => {
     if (!resendAfter) return;
     const updateTimer = () => {
-      const remaining = Math.max(0, Math.ceil((resendAfter - Date.now()) / 1000));
+      const remaining = Math.max(
+        0,
+        Math.ceil((resendAfter - Date.now()) / 1000),
+      );
       setTimer(remaining);
       if (!remaining) setResendAfter(0);
     };
@@ -70,11 +108,14 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
     const interval = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(interval);
   }, [resendAfter]);
-  useEffect(() => () => {
-    const challenge = challengeRef.current;
-    challengeRef.current = null;
-    clearCaptcha(challenge);
-  }, []);
+  useEffect(
+    () => () => {
+      const challenge = challengeRef.current;
+      challengeRef.current = null;
+      clearCaptcha(challenge);
+    },
+    [],
+  );
   const handleWrongNumber = () => {
     setMobileNumber(null);
     setCountryCode(null);
@@ -107,7 +148,11 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
       // Firebase clears its verifier but leaves invisible widget markup in the host element.
       captchaElement = document.createElement("div");
       captchaHost.current.appendChild(captchaElement);
-      const appVerifier = new RecaptchaVerifier(captchaElement, { size: "invisible" }, auth);
+      const appVerifier = new RecaptchaVerifier(
+        captchaElement,
+        { size: "invisible" },
+        auth,
+      );
       challengeRef.current = { verifier: appVerifier, element: captchaElement };
       const result = await signInWithPhoneNumber(
         auth,
@@ -119,7 +164,10 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
       const recent = sentAt.current.filter((time) => now - time < resendWindow);
       recent.push(now);
       sentAt.current = recent;
-      const nextAllowedAt = Math.max(now + resendCooldown, recent.length >= maxCodes ? recent[0] + resendWindow : 0);
+      const nextAllowedAt = Math.max(
+        now + resendCooldown,
+        recent.length >= maxCodes ? recent[0] + resendWindow : 0,
+      );
       setTimer(Math.ceil((nextAllowedAt - now) / 1000));
       setResendAfter(nextAllowedAt);
       setVerifyOTP(true);
@@ -127,10 +175,17 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
     } catch (error) {
       const code = error instanceof FirebaseError ? error.code : undefined;
       if (process.env.NODE_ENV === "development") {
-        console.info("Phone verification failed", code ?? (error instanceof Error ? error.name : "Unknown error"));
+        console.info(
+          "Phone verification failed",
+          code ?? (error instanceof Error ? error.name : "Unknown error"),
+        );
       }
-      toast.error(code ? firebaseErrorMessages[code] ?? "Couldn't send a verification code. Try again."
-        : "Couldn't start the verification challenge. Try again.");
+      toast.error(
+        code
+          ? (firebaseErrorMessages[code] ??
+              "Couldn't send a verification code. Try again.")
+          : "Couldn't start the verification challenge. Try again.",
+      );
     } finally {
       const challenge = challengeRef.current;
       challengeRef.current = null;
@@ -171,7 +226,8 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
       return;
     }
     formData.append("token", stoken);
-    if (invitation) formData.append("invitation", invitation);
+    const signupInvitation = readSignupInvitation(invitation) ?? pendingInvitation.current;
+    if (signupInvitation) formData.set("invitation", signupInvitation);
     formData.append("name", Name);
     formData.append("email", Email);
     mobileNumber && formData.append("phone", mobileNumber);
@@ -184,9 +240,10 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
         if (result && result.success) {
           const responseData = result.data as {
             tk: string;
+            invitedChatId?: string;
           };
           const tk = responseData.tk || null;
-          await handleVerifyOTP(true, tk);
+          await handleVerifyOTP(true, tk, responseData.invitedChatId);
         } else {
           const responseData = result.data as {
             message: string;
@@ -217,6 +274,7 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
   const handleVerifyOTP = async (
     skip: boolean = false,
     tk: string | null = null,
+    invitedChatId?: string,
   ) => {
     if (loginLoading) return;
     setLoginLoading(true);
@@ -244,6 +302,8 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
             moreDetails?: boolean;
           };
           if (result && result.success) {
+            clearSignupInvitation();
+            pendingInvitation.current = undefined;
             toast.success(responseData?.message || "OTP verified successfully");
             dispatch(setLoginStatus("authenticated"));
             dispatch(setUser(responseData.user));
@@ -253,7 +313,7 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
                 payload: responseData.user._id,
               });
             }
-            router.push("/");
+            router.replace(invitedChatId ? `/c=${invitedChatId}` : "/");
           } else {
             if (responseData?.moreDetails === true) {
               setMoreDetails(true);
@@ -264,9 +324,14 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
         },
       );
     } catch (error) {
-      toast.error(error instanceof FirebaseError
-        ? firebaseErrorMessages[error.code] ?? "Couldn't verify the code. Try again."
-        : error instanceof Error ? error.message : "Couldn't sign in. Try again.");
+      toast.error(
+        error instanceof FirebaseError
+          ? (firebaseErrorMessages[error.code] ??
+              "Couldn't verify the code. Try again.")
+          : error instanceof Error
+            ? error.message
+            : "Couldn't sign in. Try again.",
+      );
     } finally {
       setLoginLoading(false);
     }
@@ -275,7 +340,12 @@ export default function Main({ locked = false, invitation }: { locked?: boolean;
   return (
     <>
       {locked && !VerifyOTP && (
-        <p className="px-4 pt-6 text-center font-medium text-txpri" role="status">Sign in again to unlock your chats.</p>
+        <p
+          className="px-4 pt-6 text-center font-medium text-txpri"
+          role="status"
+        >
+          Sign in again to unlock your chats.
+        </p>
       )}
       {!agree ? (
         <Welcome setAgree={setAgree} />

@@ -54,6 +54,12 @@ export const newUser = async (req: Request, res: Response) => {
         message: "Try again with same mobile number",
       });
     }
+    const inviterId = invitationInviter(invitation, phoneNumber);
+    if (invitation !== undefined && !inviterId) {
+      return res.status(400).json({
+        message: "This invitation has expired, is invalid, or was sent to a different number.",
+      });
+    }
     const ExistingUser = await User.findOne({
       $or: [{ fid: uid }, { phone, phoneCode }, { email }],
     });
@@ -96,9 +102,9 @@ export const newUser = async (req: Request, res: Response) => {
       pic: picUrl,
       banner: bannerUrl,
     };
-    const inviterId = invitationInviter(invitation, phoneNumber);
+    let invitedChatId: string | undefined;
     if (inviterId) {
-      await mongoose.connection.transaction(async (session) => {
+      invitedChatId = await mongoose.connection.transaction(async (session) => {
         const inviter = await User.exists({ _id: inviterId }).session(session);
         const [newUser] = await User.create([profile], { session });
         if (!inviter) return;
@@ -108,11 +114,12 @@ export const newUser = async (req: Request, res: Response) => {
           invitedBy: inviterId,
           hiddenFor: [inviterId],
         }], { session });
+        return inviterId.toString();
       });
     } else {
       await User.create(profile);
     }
-    return res.status(201).json({ message: "Welcome!", tk: token });
+    return res.status(201).json({ message: "Welcome!", tk: token, invitedChatId });
   } catch (error) {
     getServerError(res, error, "newUser Controller", "Failed to Verify OTP");
   }
@@ -317,9 +324,7 @@ export const getActiveContacts = async (req: AuthRequest, res: Response) => {
           _id: populatedContact._id.toString(),
           fullPhone: populatedContact.fullPhone,
           lastSeen: populatedContact.lastSeen,
-          name: savedContact?.name ||
-            (row.invitedBy?.equals(populatedContact._id) ? populatedContact.name : undefined) ||
-            populatedContact.fullPhone,
+          name: savedContact?.name || populatedContact.fullPhone,
           pic: savedContact ? populatedContact.pic || null : null,
         };
       }

@@ -8,7 +8,6 @@ import mongoose from "mongoose";
 import redisConnect from "../config/redis_connect";
 import { userInfoCacheKey } from "../utils/userInfoCacheKey";
 import Contacts from "../models/Contacts";
-import Conversation from "../models/Conversation";
 import ChatTimer from "../models/ChatTimer";
 import { chatTimerKey, visibleAt } from "../socket/services/messageExpiry";
 import { parseChatPage, encodeChatCursor } from "./chatPagination";
@@ -187,11 +186,6 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       },
     ]);
     const [isInContact, messages, disappearing, currentPresence] = await Promise.all([savedContact, messagePage, timer, presence]);
-    const isInviter = !cursor && !view && !isInContact && await Conversation.exists({
-      participants: [currentUserId, targetId].sort((a, b) => String(a).localeCompare(String(b))),
-      invitedBy: targetId,
-      hiddenFor: { $ne: currentUserId },
-    });
     const nextCursor = messages.length > limit ? encodeChatCursor(messages[limit - 1]) : null;
     if (nextCursor) messages.pop();
     messages.reverse();
@@ -200,7 +194,7 @@ export const getChat = async (req: AuthRequest, res: Response) => {
       ? { messages, next: nextCursor }
       : {
           _id: user._id,
-          name: isInContact?.name || (isInviter ? user.name : null) || user.fullPhone,
+          name: isInContact?.name || user.fullPhone || `${user.phoneCode}${user.phone}`,
           pic: isInContact ? user.pic : null,
           banner: isInContact ? user.banner : null,
           phone: user.phone,
