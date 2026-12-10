@@ -10,7 +10,8 @@ import { IoKeypad } from "react-icons/io5";
 import { MdGroupAdd, MdGroups, MdPersonAddAlt1 } from "react-icons/md";
 import ContactList from "./ContactList";
 import toast from "react-hot-toast";
-import { useContactSearch } from "@/hooks/useContactSearch";
+import { phoneFromSearch, useContactSearch } from "@/hooks/useContactSearch";
+import PhoneLookup from "@/components/contact/PhoneLookup";
 import { useRef } from "react";
 import { useUnFocus } from "@/hooks/useUnFocus";
 
@@ -29,6 +30,8 @@ export default function Contact({
   const { search, setSearch, filteredContacts } =
     useContactSearch<Ctype>(Contacts);
   const user = useAppSelector((store) => store.user.userInfo);
+  const phone = phoneFromSearch(search, user?.phoneCode);
+  const showLookup = showContact && phone;
   const dispatch = useAppDispatch();
   const router = useRouter();
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -80,6 +83,10 @@ export default function Contact({
         </div>
       </div>
       <div className="flex flex-col gap-2 pl-2 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-borderhl">
+        {showLookup && <PhoneLookup key={phone} phone={phone} onOpen={() => {
+          setSearch("");
+          setShowContact(false);
+        }} />}
         {/* new peoples */}
         <div className="flex flex-col">
           {[

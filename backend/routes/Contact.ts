@@ -4,6 +4,7 @@ import {
   createContact,
   generateContactSyncSession,
   importContact,
+  lookupContact,
   uploadSyncContact,
   validateContactSyncSession,
 } from "../controllers/Contact";
@@ -58,6 +59,7 @@ const handleVcfUpload = (req: Request, res: Response, next: NextFunction) => {
 };
 const router = express.Router();
 router.route("/new").post(jwtVerifier, createContact);
+router.post("/lookup", jwtVerifier, lookupContact);
 router.route("/import").post(jwtVerifier, handleVcfUpload, importContact);
 router.post("/sync-session", jwtVerifier, generateContactSyncSession);
 router.post("/sync-session/:token", validateContactSyncSession);

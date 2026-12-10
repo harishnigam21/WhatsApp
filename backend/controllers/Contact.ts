@@ -7,6 +7,40 @@ import { parseVcfBuffer, uploadBase64Image } from "../utils/parseVcfBuffer";
 import crypto from "crypto";
 import ContactSyncSession from "../models/ContactSyncSession";
 import { io, userSocketIds } from "../server";
+import redis from "../config/redis_connect";
+
+export const lookupContact = async (req: AuthRequest, res: Response) => {
+  const phone: unknown = req.body?.phone;
+  res.set("Cache-Control", "no-store");
+  if (typeof phone !== "string" || !/^\+[1-9]\d{6,14}$/.test(phone)) {
+    return res.status(400).json({ message: "Enter a complete phone number." });
+  }
+
+  try {
+    const windowSeconds = 60;
+    const count = await redis.eval(
+      "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return count",
+      1,
+      `contacts:lookup:${req.user!._id}`,
+      windowSeconds,
+    );
+    if (Number(count) > 30) {
+      return res.set("Retry-After", String(windowSeconds)).status(429)
+        .json({ message: "Too many lookups. Try again in a minute." });
+    }
+    // Older accounts may only have the two phone fields. Country codes use one to three digits.
+    const user = await User.findOne({ fullPhone: phone }).select("name").lean() ??
+      await User.findOne({
+        $or: [2, 3, 4].map((split) => ({
+          phoneCode: phone.slice(0, split),
+          phone: phone.slice(split),
+        })),
+      }).select("name").lean();
+    return res.json({ user: user ? { id: String(user._id), name: user.name } : null });
+  } catch (error) {
+    return getServerError(res, error, "lookupContact");
+  }
+};
 
 function notifySavedContactsChanged(userId: string) {
   const devices = userSocketIds.get(userId);

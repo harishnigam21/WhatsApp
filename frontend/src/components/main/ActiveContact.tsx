@@ -13,7 +13,8 @@ import { BiSolidCommentAdd } from "react-icons/bi";
 import LeftPartMenu from "./LeftPartMenu";
 import { useMemo, useState } from "react";
 import { useAppDispatch, useAppSelector } from "@/redux/Store";
-import { useContactSearch } from "@/hooks/useContactSearch";
+import { phoneFromSearch, useContactSearch } from "@/hooks/useContactSearch";
+import PhoneLookup from "@/components/contact/PhoneLookup";
 import { updateChatPreference, type ActiveContact as AContact, type ChatPreference } from "@/redux/slices/ChatSlice";
 import useApi from "@/hooks/useApi";
 import { useEndChatSession } from "@/hooks/useEndChatSession";
@@ -21,6 +22,7 @@ import GlobalStarredMessages from "./GlobalStarredMessages";
 import toast from "react-hot-toast";
 
 export default function ActiveContact({
+  searchVisible,
   options,
   setOptions,
   setShowContact,
@@ -30,6 +32,7 @@ export default function ActiveContact({
   setSidebarPop,
   mainLayout,
 }: {
+  searchVisible: boolean;
   options: boolean;
   setOptions: React.Dispatch<React.SetStateAction<boolean>>;
   setShowContact: React.Dispatch<React.SetStateAction<boolean>>;
@@ -60,6 +63,7 @@ export default function ActiveContact({
   const { search, setSearch, filteredContacts } =
     useContactSearch<AContact>(sortedContacts);
   const user = useAppSelector((store) => store.user.userInfo);
+  const phone = phoneFromSearch(search, user?.phoneCode);
   const listNames = [...new Set(Object.values(preferences ?? {}).map(({ list }) => list).filter(Boolean))];
   const archivedChats = activeContacts.filter(({ _id }) => preferences?.[_id]?.archived);
   const archivedUnread = archivedChats.reduce((count, item) => count + item.unread, 0);
@@ -85,6 +89,7 @@ export default function ActiveContact({
     return filter === "all";
   });
   const showSections = !archiveOpen && filter === "all";
+  const showLookup = searchVisible && !archiveOpen && !selection && phone;
   const pinnedChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.pinned) : [];
   const favoriteChats = showSections ? shownContacts.filter(({ _id }) => preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : [];
   const otherChats = showSections ? shownContacts.filter(({ _id }) => !preferences?.[_id]?.favorite && !preferences?.[_id]?.pinned) : shownContacts;
@@ -260,6 +265,7 @@ export default function ActiveContact({
       )}
       {/*Achive && chatting users */}
       <div className="w-full h-full flex flex-col overflow-y-auto scrollbar-thin scrollbar-thumb-borderhl">
+        {showLookup && <PhoneLookup key={phone} phone={phone} onOpen={() => setSearch("")} />}
         {!archiveOpen && archivedChats.length > 0 && (
           <div className="my-3 w-full px-2 text-txpri/75">
             <button type="button" onClick={() => openArchive(true)} className="flex w-full items-center gap-4 rounded-xl px-6 py-3 text-left hover:bg-bgsec active:bg-bgsec">
@@ -282,7 +288,7 @@ export default function ActiveContact({
             {(pinnedChats.length > 0 || favoriteChats.length > 0) && otherChats.length > 0 && <h4 className="px-5 pt-4 pb-1 text-xs font-semibold text-txsec">Other chats</h4>}
             {otherChats.map(renderChat)}
           </>
-        ) : (
+        ) : !showLookup && (
           <div className="grow w-full h-full flex items-center justify-center text-txpri/70">
             {archiveOpen ? (search.trim() ? "No archived chats match your search." : "No archived chats yet.") : "No chats"}
           </div>

@@ -202,7 +202,7 @@ export default function InviteContact({
               : `${label} hasn’t`}{" "}
             joined yet. Share an invitation so you can chat here.
           </p>
-          {recipient?.fullPhone && (
+          {recipient?.name?.trim() && recipient.fullPhone && (
             <p className="pt-1 text-sm tabular-nums text-txsec">
               {recipient.fullPhone}
             </p>

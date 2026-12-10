@@ -84,7 +84,7 @@ export default function LeftPart({
         >
           <div className="absolute inset-y-0 right-full w-full">
             <Contact
-              showContact={showContact}
+              showContact={mainLayout.leftpart && showContact}
               setShowContact={setShowContact}
               searchFocus={searchFocus}
               setSearcFocus={setSearcFocus}
@@ -92,6 +92,7 @@ export default function LeftPart({
           </div>
           <div className="absolute inset-0" inert={showContact}>
             <ActiveContact
+              searchVisible={mainLayout.leftpart && !showContact}
               options={options}
               setOptions={setOptions}
               searchFocus={searchFocus}
